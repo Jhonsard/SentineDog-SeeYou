@@ -73,6 +73,9 @@ export const API_ENDPOINTS = {
     ROTATE: `${API_BASE_URL}/api/${API_VERSION}/keys/rotate`,
     CURRENT: `${API_BASE_URL}/api/${API_VERSION}/keys/current`,
   },
+  DASHBOARD: {
+    SUMMARY: `${API_BASE_URL}/api/${API_VERSION}/dashboard/summary`,
+  },
   WEBSOCKET: {
     ALERTS: (() => {
       if (isDev && (!rawBaseUrl || rawBaseUrl === "")) {

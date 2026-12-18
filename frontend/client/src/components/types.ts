@@ -30,4 +30,8 @@ export interface SnifferStats {
   active_critical: number;
   blocked_hosts: number;
   avg_events_min: number;
+  // Champs optionnels pour le Chantier A — Dashboard exact
+  alerts_24h?: number;
+  blocked_pending?: number;
+  sniffer_running?: boolean;
 }

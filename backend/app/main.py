@@ -28,6 +28,7 @@ from app.api.endpoints.nodes import router as nodes_router
 from app.api.endpoints.keys import router as keys_router
 from app.api.endpoints.ai import router as ai_router
 from app.api.endpoints.engine import router as engine_router
+from app.api.endpoints.dashboard import router as dashboard_router
 from app.core.rate_limiter import limiter
 from app.core.thread_pools import prewarm_threadpools, shutdown_threadpools
 from app.core.engine_state import engine_state
@@ -268,6 +269,7 @@ app.include_router(nodes_router, prefix="/api/v1")
 app.include_router(keys_router, prefix="/api/v1")
 app.include_router(ai_router, prefix="/api/v1")
 app.include_router(engine_router, prefix="/api/v1")
+app.include_router(dashboard_router, prefix="/api/v1")
 
 app.mount("/mcp", create_mcp_app(), name="mcp")
 

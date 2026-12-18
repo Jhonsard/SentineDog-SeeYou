@@ -143,6 +143,22 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
     reason: string;
   } | null>(null);
 
+  // --- CHANTIER A : Dashboard exact ---
+  // Refs pour le rechargement groupé du résumé (débounce 500ms)
+  const summaryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fetchSummaryRef = useRef<(() => Promise<void>) | null>(null);
+
+  const scheduleSummaryRefresh = useCallback(() => {
+    if (summaryTimerRef.current) {
+      clearTimeout(summaryTimerRef.current);
+    }
+    summaryTimerRef.current = setTimeout(() => {
+      if (fetchSummaryRef.current) {
+        fetchSummaryRef.current();
+      }
+    }, 500);
+  }, []);
+
   // Persiste l'état d'apparence : sidebar repliée et onglet actif.
   useEffect(() => {
     try {
@@ -249,7 +265,18 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
         if (event.data === "pong") return;
 
         try {
-          const newAlert: Alert = JSON.parse(event.data);
+          const message = JSON.parse(event.data);
+
+          // CHANTIER A : filtrer les messages non-alertes (mitigation_pending, mitigation_updated, etc.)
+          if (message.type) {
+            // Message de contrôle (mitigation_pending, mitigation_updated, etc.)
+            // On ne fait pas +1 local, on déclenche juste un refresh groupé
+            scheduleSummaryRefresh();
+            return;
+          }
+
+          // C'est une alerte
+          const newAlert: Alert = message;
 
           // Utilisation d'une mise à jour fonctionnelle pure
           setAlerts((prevAlerts) => {
@@ -260,17 +287,14 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
             return [newAlert, ...prevAlerts].slice(0, 100);
           });
 
-          // Mise à jour incrémentale des indicateurs de charge réseau
+          // Mise à jour incrémentale de pps seulement (les compteurs viennent de fetchSummary)
           setStats((prev) => ({
             ...prev,
-            total_alerts: prev.total_alerts + 1,
-            active_critical:
-              newAlert.severity === "critique" ||
-              newAlert.severity === "tres_critique"
-                ? prev.active_critical + 1
-                : prev.active_critical,
             pps: (newAlert as any).pps || prev.pps,
           }));
+
+          // Déclencher un refresh groupé des compteurs
+          scheduleSummaryRefresh();
         } catch (e) {
           console.error("Erreur de parsing du paquet WebSocket:", e);
         }
@@ -337,6 +361,57 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
   useEffect(() => {
     if (token) void fetchEngineStatus();
   }, [token, fetchEngineStatus]);
+
+  // --- CHANTIER A : fetchSummary pour le dashboard exact ---
+  const fetchSummary = useCallback(async () => {
+    if (!token) return;
+    try {
+      const res = await fetch(API_ENDPOINTS.DASHBOARD.SUMMARY, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setStats((prev) => ({
+          ...prev,
+          total_alerts: data.total_alerts ?? prev.total_alerts,
+          alerts_24h: data.alerts_24h,
+          blocked_hosts: data.blocked_active ?? prev.blocked_hosts,
+          blocked_pending: data.blocked_pending,
+          active_critical: data.open_incidents ?? prev.active_critical,
+          sniffer_running: data.sniffer_running,
+        }));
+      }
+    } catch (error) {
+      console.error("Échec fetchSummary:", error);
+    }
+  }, [token]);
+
+  // Assigner la ref pour scheduleSummaryRefresh
+  fetchSummaryRef.current = fetchSummary;
+
+  // Chargement initial du résumé au montage
+  useEffect(() => {
+    if (token) {
+      fetchSummary();
+    }
+  }, [fetchSummary]);
+
+  // Rechargement périodique toutes les 10s même sniffer arrêté
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (token) fetchSummary();
+    }, 10000);
+    return () => clearInterval(interval);
+  }, [token, fetchSummary]);
+
+  // Nettoyage du timer au démontage
+  useEffect(() => {
+    return () => {
+      if (summaryTimerRef.current) {
+        clearTimeout(summaryTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleStartEngine = useCallback(async () => {
     if (!token) {
@@ -423,10 +498,8 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
                 : alt,
             ),
           );
-          setStats((prev) => ({
-            ...prev,
-            blocked_hosts: prev.blocked_hosts + 1,
-          }));
+          // CHANTIER A : remplacer le +1 local par un refresh groupé
+          scheduleSummaryRefresh();
         } else {
           toast.error(
             `Erreur IPS : ${data.detail || "Le pare-feu a rejeté la commande."}`,
@@ -461,30 +534,12 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
   };
 
   // Rafraîchissement global des widgets du tableau de bord (KPIs) depuis le backend.
+  // CHANTIER A : appelle fetchSummary() au lieu de compter sur 100 lignes.
   const refreshWidgets = async () => {
     setRefreshing(true);
     try {
-      const res = await fetch(`${API_ENDPOINTS.ALERTS.HISTORY}?limit=100`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          const total = data.length;
-          const critical = data.filter(
-            (a: any) =>
-              a.severity === "critique" || a.severity === "tres_critique",
-          ).length;
-          const blocked = data.filter((a: any) => a.is_blocked).length;
-          setStats((prev) => ({
-            ...prev,
-            total_alerts: total,
-            active_critical: critical,
-            blocked_hosts: blocked || prev.blocked_hosts,
-          }));
-        }
-        setLastSync(formatSyncTime());
-      }
+      await fetchSummary();
+      setLastSync(formatSyncTime());
     } catch (error) {
       console.error("Échec du rafraîchissement des widgets:", error);
     } finally {
