@@ -109,6 +109,49 @@ class Settings(BaseSettings):
         description="Score assigne a une empreinte JA3 inconnue (non presente dans la allowlist).",
     )
 
+    # --- Déclencheur critique (Chantier D) ---
+    CRITICAL_TRIGGER_ENABLED: bool = Field(
+        default=True,
+        description="Active la détection de seuils critiques (SYN flood, port scan, pps, ICMP).",
+    )
+    CRITICAL_WINDOW_SECONDS: int = Field(
+        default=5,
+        ge=0,
+        description="Fenêtre glissante en secondes pour l'évaluation des seuils critiques. 0 = désactivé.",
+    )
+    CRITICAL_SYN_COUNT: int = Field(
+        default=150,
+        ge=0,
+        description="Seuil de SYN purs dans la fenêtre pour déclencher un blocage critique. 0 = désactivé.",
+    )
+    CRITICAL_DISTINCT_PORTS: int = Field(
+        default=40,
+        ge=0,
+        description="Seuil de ports de destination distincts dans la fenêtre. 0 = désactivé.",
+    )
+    CRITICAL_PACKETS_PER_SECOND: int = Field(
+        default=300,
+        ge=0,
+        description="Seuil de paquets/seconde moyen dans la fenêtre. 0 = désactivé.",
+    )
+    CRITICAL_ICMP_COUNT: int = Field(
+        default=200,
+        ge=0,
+        description="Seuil de paquets ICMP dans la fenêtre. 0 = désactivé.",
+    )
+    CRITICAL_COOLDOWN_SECONDS: int = Field(
+        default=300,
+        ge=0,
+        description="Durée du cooldown en secondes après un déclenchement pour éviter le re-déclenchement.",
+    )
+
+    # --- Coalescence d'alertes (Chantier D) ---
+    ALERT_COALESCE_WINDOW_SECONDS: int = Field(
+        default=10,
+        ge=0,
+        description="Fenêtre de coalescence en secondes pour regrouper les alertes identiques (même IP, attack_id, destination). 0 = désactivé (comportement actuel).",
+    )
+
     RATE_LIMIT_ENABLED: bool = Field(default=True)
     RATE_LIMIT_AUTH_REQUESTS: int = Field(default=5, ge=1, le=100)
     RATE_LIMIT_AUTH_WINDOW_SECONDS: int = Field(default=60, ge=10, le=3600)

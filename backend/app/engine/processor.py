@@ -23,6 +23,7 @@ from app.services.decision_engine import DecisionEngine
 from app.services.tls_signal import ja3_signal_from_packet
 from app.services.flow_aggregator import flow_aggregator
 from app.services.risk_signals import classifier_signal
+from app.services.critical_trigger import critical_trigger
 
 from app.ml.tree_runtime import tree_runtime
 
@@ -175,6 +176,11 @@ class PacketProcessor:
         self._CIRCUIT_TIMEOUT_SECONDS: float = 30.0
         self._cleanup_task: Optional[asyncio.Task] = None
 
+        # Chantier D : Coalescence d'alertes
+        # Clé : (src_ip, attack_id, dst_ip) -> {"count": int, "first_alert": alert_info, "timer": asyncio.Task}
+        self._alert_coalesce: Dict[tuple, Dict[str, Any]] = {}
+        self._coalesce_lock = asyncio.Lock()
+
         # Phase 2 - Flow evaluation & Risk scoring
         self.FLOW_EVAL_INTERVAL: float = 10.0
         self.AGENT_CACHE_TTL: float = 30.0
@@ -259,10 +265,14 @@ class PacketProcessor:
         """
         Générateur centralisé d'alertes basé sur la matrice des 100 attaques.
         Incrémente le compteur x de l'IP cible et transmet la structure complète.
+
+        Chantier D : Coalescence d'alertes - regroupe les alertes identiques
+        (même source_ip, attack_id, destination_ip) sur ALERT_COALESCE_WINDOW_SECONDS.
         """
         src_ip = features["source_ip"]
+        dst_ip = features["destination_ip"]
         attack_info = ATTACK_MATRIX.get(attack_id, {"name": "Opération Inconnue", "severity": "normal"})
-        
+
         # Incrémentation de x (Le nombre de requêtes faites par l'adresse IP x)
         self.generic_event_tracker[src_ip][attack_id] += 1
         current_count = self.generic_event_tracker[src_ip][attack_id]
@@ -272,7 +282,7 @@ class PacketProcessor:
 
         alert_info = {
             "source_ip": src_ip,
-            "destination_ip": features["destination_ip"],
+            "destination_ip": dst_ip,
             "source_port": features["source_port"],
             "destination_port": features["destination_port"],
             "protocol": features["protocol"],
@@ -281,8 +291,52 @@ class PacketProcessor:
             "description": desc,
             "event_count": current_count
         }
-        
-        asyncio.create_task(self.alert_callback(alert_info))
+
+        # Coalescence : clé unique par (src_ip, attack_id, dst_ip)
+        coalesce_window = getattr(settings, "ALERT_COALESCE_WINDOW_SECONDS", 10)
+        if coalesce_window <= 0:
+            # Coalescence désactivée : comportement original
+            asyncio.create_task(self.alert_callback(alert_info))
+            return
+
+        key = (src_ip, attack_id, dst_ip)
+
+        async def _coalesce_and_emit():
+            async with self._coalesce_lock:
+                entry = self._alert_coalesce.get(key)
+                now = time.time()
+
+                if entry is None:
+                    # Première alerte pour cette clé : émettre immédiatement et démarrer la fenêtre
+                    asyncio.create_task(self.alert_callback(alert_info))
+
+                    # Programmer le flush à la fin de la fenêtre
+                    async def _flush():
+                        await asyncio.sleep(coalesce_window)
+                        async with self._coalesce_lock:
+                            entry = self._alert_coalesce.pop(key, None)
+                            if entry and entry["count"] > 1:
+                                # Mettre à jour event_count de l'alerte existante en base
+                                # On émet une alerte de mise à jour avec le compteur final
+                                flush_alert = dict(entry["first_alert"])
+                                flush_alert["event_count"] = entry["count"]
+                                flush_alert["description"] = flush_alert["description"].replace(
+                                    f"[Total occurrences pour cette IP: 1]",
+                                    f"[Total occurrences pour cette IP: {entry['count']} (coalescé sur {coalesce_window}s)]"
+                                )
+                                asyncio.create_task(self.alert_callback(flush_alert))
+
+                    self._alert_coalesce[key] = {
+                        "count": 1,
+                        "first_alert": alert_info,
+                        "timer": asyncio.create_task(_flush())
+                    }
+                else:
+                    # Alerte subséquente dans la fenêtre : incrémenter le compteur seulement
+                    entry["count"] += 1
+                    # Ne pas émettre de nouvelle alerte, ne pas créer de nouvelle tâche
+
+        asyncio.create_task(_coalesce_and_emit())
 
     def _inspect_heuristics(self, features: Dict[str, Any]) -> None:
         """
@@ -566,7 +620,7 @@ class PacketProcessor:
         ]
         for key in expired_syn_keys:
             del self.syn_flood_tracker[key]
-            
+
         # Évacuation ciblée : supprimer les entrées les plus anciennes au lieu de tout effacer
         if len(self.generic_event_tracker) > 5000:
             excess_count = len(self.generic_event_tracker) - 4000
@@ -574,7 +628,14 @@ class PacketProcessor:
             for key in stale_keys:
                 del self.generic_event_tracker[key]
             logger.info(f"Évacuation générique: {excess_count} IP(s) ancienne(s) expirée(s) du tracker")
-        
+
+        # Nettoyer les alertes en coalescence expirées (timer déjà écoulé mais tâche non finie)
+        # Note : les timers se nettoient eux-mêmes, mais on peut forcer le nettoyage des entrées orphelines
+        if self._alert_coalesce:
+            now = time.time()
+            # Les entrées devraient avoir été nettoyées par leur timer, mais par sécurité :
+            pass  # Les timers gèrent leur propre nettoyage
+
         firewall_manager.cleanup_trackers()
 
     async def _periodic_cleanup_loop(self) -> None:
@@ -611,6 +672,8 @@ class PacketProcessor:
                     self._detect_syn_flood(features)
                     self._feed_flow(features)
                     await self._evaluate_packet_risk(features, packet)
+                    # Chantier D : déclencheur critique
+                    await critical_trigger.process_packet(features)
                     try:
                         fw_packet_info = {
                             "src_ip": features["source_ip"],

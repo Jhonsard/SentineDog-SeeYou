@@ -110,7 +110,7 @@ class DecisionEngine:
 
         async def _promote_existing_pending() -> Optional[dict]:
             """Promote existing PENDING rule to ACTIVE if D1 conditions now met."""
-            existing = mitigation_service.find_rule(alert_id=alert_id, ip=ip)
+            existing = await mitigation_service.find_rule(alert_id=alert_id, ip=ip)
             if existing and existing.status == STATUS_PENDING:
                 try:
                     return await mitigation_service.promote_pending_to_active(existing.id, actor)
@@ -157,15 +157,14 @@ class DecisionEngine:
                     rule = await _request(force_pending=False)
                     _apply_rule(rule)
                     explanation_parts.append(f"score>=block & agent=block => {rule_status}")
+                    # Si la règle retournée est PENDING (idempotence), la promouvoir en ACTIVE
+                    if rule_status == STATUS_PENDING:
+                        promoted = await _promote_existing_pending()
+                        if promoted:
+                            _apply_rule(promoted)
+                            explanation_parts.append(f"promoted_pending_to_active")
                 except MitigationError as exc:
                     explanation_parts.append(f"echec_auto:{exc}")
-                # Phase 3 fix (b): if a PENDING rule exists for this IP/alert,
-                # promote it to ACTIVE now that conditions are met
-                if mitigation_id is None:
-                    promoted = await _promote_existing_pending()
-                    if promoted:
-                        _apply_rule(promoted)
-                        explanation_parts.append(f"promoted_pending_to_active")
             else:
                 # agent = allow, alert ou unavailable => PENDING (validation humaine)
                 try:

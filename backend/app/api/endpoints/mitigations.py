@@ -26,7 +26,7 @@ async def list_mitigations(
     status: Optional[str] = Query(None, description="Filtrer par statut (PENDING, ACTIVE, CANCELLED, EXPIRED)"),
     current_user: User = Depends(get_current_admin_user),
 ) -> List[Dict[str, Any]]:
-    return mitigation_service.list_rules(status=status)
+    return await mitigation_service.list_rules(status=status)
 
 
 @router.post("/request", summary="Demander un blocage d'IP")
@@ -108,7 +108,7 @@ async def list_review_pending(
     current_user: User = Depends(get_current_admin_user),
 ) -> List[Dict[str, Any]]:
     """Lister les règles de blocage automatiques en attente de revue humaine."""
-    rules = mitigation_service.list_rules(status=STATUS_ACTIVE)
+    rules = await mitigation_service.list_rules(status=STATUS_ACTIVE)
     # Filtrer celles avec review_status A_REVOIR
     pending = [r for r in rules if r.get("review_status") == STATUS_A_REVOIR]
     return pending

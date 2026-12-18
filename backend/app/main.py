@@ -29,6 +29,7 @@ from app.api.endpoints.keys import router as keys_router
 from app.api.endpoints.ai import router as ai_router
 from app.api.endpoints.engine import router as engine_router
 from app.api.endpoints.dashboard import router as dashboard_router
+from app.api.endpoints.mitigations import router as mitigations_router
 from app.core.rate_limiter import limiter
 from app.core.thread_pools import prewarm_threadpools, shutdown_threadpools
 from app.core.engine_state import engine_state
@@ -204,6 +205,15 @@ async def app_lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("Resynchronisation des règles ACTIVE échouée au démarrage : %s", e)
 
+    # Chantier D : Démarrer le déclencheur critique
+    try:
+        from app.services.critical_trigger import critical_trigger
+        critical_trigger.start()
+        app.state.critical_trigger = critical_trigger
+        logger.info("CriticalTrigger démarré.")
+    except Exception as e:
+        logger.warning("Impossible de démarrer CriticalTrigger : %s", e)
+
     app.state.engine_state = engine_state
     logger.info("Moteurs d'interception et d'analyse comportementale déployés avec succès.")
 
@@ -218,6 +228,12 @@ async def app_lifespan(app: FastAPI):
             await expire_task
         except asyncio.CancelledError:
             pass
+
+    # Arrêt du déclencheur critique
+    critical_trigger = getattr(app.state, "critical_trigger", None)
+    if critical_trigger is not None:
+        await critical_trigger.stop()
+        logger.info("CriticalTrigger arrêté.")
 
     engine_ctl = getattr(app.state, "engine", None)
     if engine_ctl is not None:
@@ -270,6 +286,7 @@ app.include_router(keys_router, prefix="/api/v1")
 app.include_router(ai_router, prefix="/api/v1")
 app.include_router(engine_router, prefix="/api/v1")
 app.include_router(dashboard_router, prefix="/api/v1")
+app.include_router(mitigations_router, prefix="/api/v1")
 
 app.mount("/mcp", create_mcp_app(), name="mcp")
 
