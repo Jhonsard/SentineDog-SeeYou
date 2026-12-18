@@ -1,0 +1,8 @@
+machine,modele,entrainement_s
+Kaggle,decision_tree,1.9959022699999878
+Kaggle,random_forest,11.146724326000026
+Kaggle,gradient_boosting,51.13662975099999
+Kaggle,logistic_regression,1.5656275940000342
+Kaggle,linear_svm,2.472208617999968
+Kaggle,naive_bayes,0.034238140999946154
+Kaggle,mlp,13.35938937900005

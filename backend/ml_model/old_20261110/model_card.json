@@ -1,0 +1,12 @@
+{
+ "actions": [
+  "autoriser",
+  "alerter",
+  "bloquer"
+ ],
+ "state_dim": 79,
+ "episodes": 400,
+ "updates": 100705,
+ "checkpoint": "ckpt_20261110_043829_000400",
+ "data": "CIC-IDS2017 (checkpoint dqn_ckpt_real)"
+}

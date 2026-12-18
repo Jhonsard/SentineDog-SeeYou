@@ -318,10 +318,10 @@ class TestMCPThreadPools:
         await shutdown_threadpools()
 
         # After shutdown, pools should be None (lazy recreation)
-        import app.mcp.server as server_module
-        assert server_module._db_threadpool is None
-        assert server_module._firewall_threadpool is None
-        assert server_module._rl_threadpool is None
+        import app.core.thread_pools as thread_pools_module
+        assert thread_pools_module._db_threadpool is None
+        assert thread_pools_module._firewall_threadpool is None
+        assert thread_pools_module._rl_threadpool is None
 
 
 class TestMCPAppCreation:

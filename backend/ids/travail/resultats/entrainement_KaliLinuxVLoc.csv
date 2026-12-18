@@ -1,0 +1,8 @@
+machine,modele,entrainement_s
+KaliLinuxVLoc,decision_tree,1.428599397004291
+KaliLinuxVLoc,random_forest,8.621995045999938
+KaliLinuxVLoc,gradient_boosting,38.845117772994854
+KaliLinuxVLoc,logistic_regression,2.095252981001977
+KaliLinuxVLoc,linear_svm,2.832076769998821
+KaliLinuxVLoc,naive_bayes,0.02940846999990754
+KaliLinuxVLoc,mlp,10.496559267994598

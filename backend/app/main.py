@@ -1,7 +1,8 @@
 import logging
 from contextlib import asynccontextmanager
-import asyncio
 import time
+import asyncio
+from typing import Dict, Any
 from fastapi import FastAPI, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -29,12 +30,32 @@ from app.api.endpoints.ai import router as ai_router
 from app.api.endpoints.engine import router as engine_router
 from app.core.rate_limiter import limiter
 from app.core.thread_pools import prewarm_threadpools, shutdown_threadpools
+from app.core.engine_state import engine_state
 from app.engine.firewall import firewall_manager
 from app.core.json_logger import configure_logging
 from app.mcp.server import create_mcp_app
+from app.services.mitigation_service import mitigation_service
 
 configure_logging(level=logging.INFO, log_file=settings.LOG_FILE)
 logger = logging.getLogger("ids_ips.main")
+
+
+async def _periodic_expire_task() -> None:
+    """
+    Tâche d'arrière-plan : appelle mitigation_service.expire() périodiquement.
+    Intervalle : 60 secondes.
+    """
+    while True:
+        try:
+            await asyncio.sleep(60)
+            expired = await mitigation_service.expire()
+            if expired:
+                logger.info("Expiration périodique : %d règle(s) expirée(s)", len(expired))
+        except asyncio.CancelledError:
+            logger.info("Tâche d'expiration périodique annulée")
+            break
+        except Exception as e:
+            logger.error("Erreur dans la tâche d'expiration périodique : %s", e)
 
 
 def _ensure_bootstrap_admin() -> None:
@@ -89,11 +110,11 @@ def _ensure_bootstrap_admin() -> None:
 async def app_lifespan(app: FastAPI):
     app.state.start_time = time.time()
     logger.info("--- INITIALISATION DU BACKEND IDS/IPS ULPGL ---")
-    
+
     if len(settings.SECRET_KEY) < 32:
         logger.critical("SECRET_KEY trop courte (<32 caracteres). Arret immediat.")
         raise RuntimeError("SECRET_KEY invalide: longueur minimum 32 caracteres.")
-    
+
     # 1. Sécurité : Création / vérification directe des tables PostgreSQL
     try:
         Base.metadata.create_all(bind=engine)
@@ -155,31 +176,45 @@ async def app_lifespan(app: FastAPI):
             "Sniffer réseau en attente : armez-le via POST /api/v1/engine/sniffer/start."
         )
 
+    # Phase 6 : planification périodique de l'expiration des règles (mitigation_service.expire)
+    # Tâche en arrière-plan qui s'exécute toutes les 60 secondes
+    expire_task: asyncio.Task = asyncio.create_task(_periodic_expire_task())
+    app.state.expire_task = expire_task
+
     try:
-        from app.services.ai_decision_service import _load_rl_inference, AIDecisionService
+        from app.ml.tree_runtime import tree_runtime
         from app.api.endpoints.ai import _ai_service
-        app.state.rl_inference = await asyncio.to_thread(_load_rl_inference)
         app.state.ai_service = _ai_service
-        if app.state.rl_inference and getattr(app.state.rl_inference, "is_trained", False):
-            source = "HuggingFace" if getattr(settings, "AI_HF_REPO_ID", None) else "local"
-            logger.info("Module RL precharge avec succes depuis %s.", source)
+        stats = tree_runtime.get_stats()          # declenche le chargement
+        ok = bool(stats["model_loaded"])
+        engine_state.set_agent_loaded(ok, version=stats.get("model_version"))
+        if ok:
+            logger.info("Decision Tree charge (%d caracteristiques).", stats["feature_count"])
         else:
-            logger.warning("Module RL non entraîné, mode fallback manuel actif.")
+            logger.warning("Decision Tree indisponible : %s", stats["degrade_reason"])
     except Exception as exc:
-        logger.warning("Module RL non disponible au demarrage (fallback manuel actif): %s", exc)
-        app.state.rl_inference = None
+        logger.warning("Agent Decision Tree non disponible au demarrage : %s", exc)
         app.state.ai_service = None
 
+    # Phase 6 : resynchronisation des règles ACTIVE au démarrage
+    # Réapplique les règles qui manquent dans iptables
+    try:
+        await mitigation_service._sync_active_rules_from_db()
+    except Exception as e:
+        logger.warning("Resynchronisation des règles ACTIVE échouée au démarrage : %s", e)
+
+    app.state.engine_state = engine_state
     logger.info("Moteurs d'interception et d'analyse comportementale déployés avec succès.")
-    
+
     yield
 
     logger.info("--- FERMETURE DES SYSTÈMES DE SÉCURITÉ ---")
-    background_train_task = getattr(app.state, "background_train_task", None)
-    if background_train_task is not None:
-        background_train_task.cancel()
+    # Annuler la tâche d'expiration périodique
+    expire_task = getattr(app.state, "expire_task", None)
+    if expire_task is not None:
+        expire_task.cancel()
         try:
-            await background_train_task
+            await expire_task
         except asyncio.CancelledError:
             pass
 
@@ -260,7 +295,7 @@ async def health_check(db: Session = Depends(get_db)):
         db_status = "disconnected"
         status = "unhealthy"
         nodes_count = 0
-    
+
     return {
         "status": status,
         "database": db_status,
@@ -276,8 +311,8 @@ if __name__ == "__main__":
     # Point d'entrée de démarrage manuel pour le développement (ex: python -m app.main)
     import uvicorn
     uvicorn.run(
-        "app.main:app", 
-        host=settings.API_HOST, 
-        port=settings.API_PORT, 
+        "app.main:app",
+        host=settings.API_HOST,
+        port=settings.API_PORT,
         reload=False  # Rechargement désactivé pour ne pas perturber les threads Scapy
     )

@@ -14,6 +14,16 @@ from app.engine.firewall import firewall_manager
 from app.core.dependencies import SessionLocal
 from app.db.models import Alert
 from app.api.endpoints.ai import _ai_service
+from app.services.mitigation_service import (
+    mitigation_service,
+    SOURCE_MCP,
+    STATUS_ACTIVE,
+    STATUS_PENDING,
+)
+from app.services.risk_scorer import RiskScore, RiskScorer
+from app.services.decision_engine import (
+    DecisionEngine, AGENT_BLOCK, AGENT_UNAVAILABLE,
+)
 from app.services.alert_manager import alert_manager
 from app.mcp.audit import mcp_audit_logger
 from app.mcp.security import (
@@ -426,8 +436,24 @@ async def execute_manual_action(params: ManualActionInput) -> ManualActionRespon
     try:
         # Firewall operations déjà async (utilisent asyncio.to_thread internement)
         if params.action == ActionType.BLOCK:
-            firewall_success = await firewall_manager.block_ip(ip_str, reason=f"MCP_MANUAL_BLOCK: {params.reason}")
-            action_performed = "blocked"
+            # Blocage manuel MCP passe par DecisionEngine (source=MCP) : aucun
+            # appel direct à FirewallManager ni à MitigationService en dehors.
+            # Blocage manuel MCP : action humaine, hors matrice automatique.
+            # Aucun score ni avis d'arbre n'est invente (manual=True).
+            dec_engine = DecisionEngine()
+            forced_score = RiskScore(score=0, contributions={}, sources_available=0, explanation="blocage manuel MCP")
+            decision = await dec_engine.evaluate(
+                ip=ip_str,
+                score_result=forced_score,
+                agent_action=AGENT_UNAVAILABLE,
+                alert_id=None,
+                actor="mcp_agent",
+                reason=f"MCP_MANUAL_BLOCK: {params.reason}",
+                source=SOURCE_MCP,
+                manual=True,
+            )
+            firewall_success = True
+            action_performed = "blocked" if decision.get("rule_status") == STATUS_ACTIVE else "pending"
         else:
             firewall_success = await firewall_manager.unblock_ip(ip_str, admin_username="mcp_agent")
             action_performed = "unbanned"

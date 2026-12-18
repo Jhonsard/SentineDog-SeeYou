@@ -1,0 +1,14 @@
+{
+  "file": "data/synthetic_cicids.csv",
+  "columns": 78,
+  "rows": 18000,
+  "labels": {
+    "BENIGN": 3000,
+    "DDoS": 3000,
+    "PortScan": 3000,
+    "SSH-Patator": 3000,
+    "FTP-Patator": 3000,
+    "Bot": 3000
+  },
+  "seed": 42
+}

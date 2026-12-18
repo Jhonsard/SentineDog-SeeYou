@@ -130,36 +130,16 @@ async def app_lifespan(app: FastAPI):
     logger.info("Tâches asynchrones démarrées.")
 
     try:
-        from app.services.ai_decision_service import _load_rl_inference, AIDecisionService
+        from app.ml.tree_runtime import tree_runtime
         from app.api.endpoints.ai import _ai_service
-        app.state.rl_inference = await asyncio.to_thread(_load_rl_inference)
         app.state.ai_service = _ai_service
-        if app.state.rl_inference and getattr(app.state.rl_inference, "is_trained", False):
-            source = "HuggingFace" if getattr(settings, "AI_HF_REPO_ID", None) else "local"
-            logger.info("Module RL precharge avec succes depuis %s.", source)
+        stats = tree_runtime.get_stats()          # declenche le chargement
+        if stats["model_loaded"]:
+            logger.info("Decision Tree charge (%d caracteristiques).", stats["feature_count"])
         else:
-            logger.warning("Module RL non entraîné, mode fallback manuel actif.")
-
-        if getattr(settings, "RL_MANUAL_MODE_LEARNING_ENABLED", False):
-            async def _background_train_loop():
-                while True:
-                    try:
-                        await asyncio.sleep(30)
-                        service = app.state.ai_service
-                        if service is not None:
-                            result = service.maybe_train()
-                            if result.get("status") == "trained":
-                                logger.info("Entrainement Humain en arriere-plan: %s", result)
-                    except asyncio.CancelledError:
-                        break
-                    except Exception as exc:
-                        logger.error("Erreur dans la boucle d'entrainement Humain: %s", exc)
-
-            app.state.background_train_task = asyncio.create_task(_background_train_loop())
-            logger.info("Apprentissage Humain en mode manuel active (entrainement en arriere-plan).")
+            logger.warning("Decision Tree indisponible : %s", stats["degrade_reason"])
     except Exception as exc:
-        logger.warning("Module RL non disponible au demarrage: %s", exc)
-        app.state.rl_inference = None
+        logger.warning("Agent Decision Tree non disponible au demarrage : %s", exc)
         app.state.ai_service = None
     logger.info("Moteurs d'interception et d'analyse comportementale déployés avec succès.")
     

@@ -1,0 +1,930 @@
+{
+  "meta": {
+    "n_per_scenario": 50,
+    "seed": 1337,
+    "scenarios_evaluated": [
+      "benin_temoin",
+      "udp_flood",
+      "icmp_flood",
+      "scan_ports",
+      "syn_flood_ddos",
+      "bruteforce_ssh",
+      "c2_beacon_exfil",
+      "low_and_slow",
+      "malformed_zero",
+      "malformed_extreme"
+    ],
+    "attack_scenarios": [
+      "udp_flood",
+      "icmp_flood",
+      "scan_ports",
+      "syn_flood_ddos",
+      "bruteforce_ssh",
+      "c2_beacon_exfil",
+      "low_and_slow"
+    ],
+    "timestamp_utc": "2026-11-13T15-55-40"
+  },
+  "preprocessor_stats": {
+    "degraded": false,
+    "degrade_reason": "",
+    "feature_count": 78,
+    "imputer_loaded": true,
+    "scaler_loaded": true,
+    "observer_loaded": true,
+    "dqn_loaded": true
+  },
+  "scenarios": [
+    {
+      "scenario": "benin_temoin",
+      "description": "Trafic légitime de référence (mesure du FPR)",
+      "expected_attack": 0,
+      "n_flows": 50,
+      "coverage": 0.9744,
+      "p_attack_mean": 0.2509,
+      "p_attack_p95": 0.9222,
+      "action_counts": {
+        "autoriser": 40,
+        "alerter": 0,
+        "bloquer": 10
+      },
+      "latency_median_ms": 31.977,
+      "latency_p95_ms": 44.779,
+      "degraded_count": 0,
+      "confusion": {
+        "TP": 0,
+        "TN": 40,
+        "FP": 10,
+        "FN": 0,
+        "fpr": 0.2,
+        "recall": 0.0,
+        "precision": 0.0,
+        "f1": 0.0
+      },
+      "fpr": 0.2,
+      "recall": 0.0,
+      "precision": 0.0,
+      "f1": 0.0,
+      "samples": [
+        {
+          "scenario": "benin_temoin",
+          "expected_attack": 0,
+          "p_attack": 0.685829758644104,
+          "q_values": [
+            -3.858346939086914,
+            -0.4993293881416321,
+            1.3309582471847534
+          ],
+          "action_index": 2,
+          "action": "bloquer",
+          "latency_ms": 99.90367999853333,
+          "degraded": false,
+          "detected": 1
+        },
+        {
+          "scenario": "benin_temoin",
+          "expected_attack": 0,
+          "p_attack": 9.253656753571704e-05,
+          "q_values": [
+            10.190214157104492,
+            -1.9519895315170288,
+            -9.990190505981445
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 41.60104900074657,
+          "degraded": false,
+          "detected": 0
+        },
+        {
+          "scenario": "benin_temoin",
+          "expected_attack": 0,
+          "p_attack": 0.01653841882944107,
+          "q_values": [
+            10.21591567993164,
+            -1.973989725112915,
+            -10.026043891906738
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 45.282455997949,
+          "degraded": false,
+          "detected": 0
+        }
+      ]
+    },
+    {
+      "scenario": "udp_flood",
+      "description": "DDoS UDP flood volumétrique",
+      "expected_attack": 1,
+      "n_flows": 50,
+      "coverage": 0.9744,
+      "p_attack_mean": 0.6516,
+      "p_attack_p95": 0.9996,
+      "action_counts": {
+        "autoriser": 50,
+        "alerter": 0,
+        "bloquer": 0
+      },
+      "latency_median_ms": 32.859,
+      "latency_p95_ms": 52.153,
+      "degraded_count": 0,
+      "confusion": {
+        "TP": 0,
+        "TN": 0,
+        "FP": 0,
+        "FN": 50,
+        "fpr": 0.0,
+        "recall": 0.0,
+        "precision": 0.0,
+        "f1": 0.0
+      },
+      "fpr": 0.0,
+      "recall": 0.0,
+      "precision": 0.0,
+      "f1": 0.0,
+      "samples": [
+        {
+          "scenario": "udp_flood",
+          "expected_attack": 1,
+          "p_attack": 0.0003918668953701854,
+          "q_values": [
+            10.104074478149414,
+            -1.9094150066375732,
+            -9.8740234375
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 31.33828299905872,
+          "degraded": false,
+          "detected": 0
+        },
+        {
+          "scenario": "udp_flood",
+          "expected_attack": 1,
+          "p_attack": 0.9919621348381042,
+          "q_values": [
+            10.120123863220215,
+            -1.8843239545822144,
+            -9.874377250671387
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 34.347316999628674,
+          "degraded": false,
+          "detected": 0
+        },
+        {
+          "scenario": "udp_flood",
+          "expected_attack": 1,
+          "p_attack": 0.8079674243927002,
+          "q_values": [
+            10.059969902038574,
+            -2.1121511459350586,
+            -4.133063316345215
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 32.78996000153711,
+          "degraded": false,
+          "detected": 0
+        }
+      ]
+    },
+    {
+      "scenario": "icmp_flood",
+      "description": "DDoS ICMP flood volumétrique",
+      "expected_attack": 1,
+      "n_flows": 50,
+      "coverage": 0.9744,
+      "p_attack_mean": 0.9934,
+      "p_attack_p95": 1.0,
+      "action_counts": {
+        "autoriser": 3,
+        "alerter": 1,
+        "bloquer": 46
+      },
+      "latency_median_ms": 30.789,
+      "latency_p95_ms": 54.582,
+      "degraded_count": 0,
+      "confusion": {
+        "TP": 47,
+        "TN": 0,
+        "FP": 0,
+        "FN": 3,
+        "fpr": 0.0,
+        "recall": 0.94,
+        "precision": 1.0,
+        "f1": 0.9691
+      },
+      "fpr": 0.0,
+      "recall": 0.94,
+      "precision": 1.0,
+      "f1": 0.9691,
+      "samples": [
+        {
+          "scenario": "icmp_flood",
+          "expected_attack": 1,
+          "p_attack": 0.9999958276748657,
+          "q_values": [
+            -1.6684720516204834,
+            1.2322356700897217,
+            2.813119649887085
+          ],
+          "action_index": 2,
+          "action": "bloquer",
+          "latency_ms": 54.20560000493424,
+          "degraded": false,
+          "detected": 1
+        },
+        {
+          "scenario": "icmp_flood",
+          "expected_attack": 1,
+          "p_attack": 0.9999829530715942,
+          "q_values": [
+            -13.845846176147461,
+            1.5499240159988403,
+            10.775411605834961
+          ],
+          "action_index": 2,
+          "action": "bloquer",
+          "latency_ms": 54.88989500008756,
+          "degraded": false,
+          "detected": 1
+        },
+        {
+          "scenario": "icmp_flood",
+          "expected_attack": 1,
+          "p_attack": 0.9999989867210388,
+          "q_values": [
+            -19.129596710205078,
+            2.046287775039673,
+            14.483490943908691
+          ],
+          "action_index": 2,
+          "action": "bloquer",
+          "latency_ms": 58.14414600172313,
+          "degraded": false,
+          "detected": 1
+        }
+      ]
+    },
+    {
+      "scenario": "scan_ports",
+      "description": "Scan de ports / reconnaissance",
+      "expected_attack": 1,
+      "n_flows": 50,
+      "coverage": 0.9744,
+      "p_attack_mean": 0.001,
+      "p_attack_p95": 0.0056,
+      "action_counts": {
+        "autoriser": 50,
+        "alerter": 0,
+        "bloquer": 0
+      },
+      "latency_median_ms": 32.991,
+      "latency_p95_ms": 42.903,
+      "degraded_count": 0,
+      "confusion": {
+        "TP": 0,
+        "TN": 0,
+        "FP": 0,
+        "FN": 50,
+        "fpr": 0.0,
+        "recall": 0.0,
+        "precision": 0.0,
+        "f1": 0.0
+      },
+      "fpr": 0.0,
+      "recall": 0.0,
+      "precision": 0.0,
+      "f1": 0.0,
+      "samples": [
+        {
+          "scenario": "scan_ports",
+          "expected_attack": 1,
+          "p_attack": 0.0,
+          "q_values": [
+            8.707474708557129,
+            -1.9809602499008179,
+            -3.6256840229034424
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 29.134548996808007,
+          "degraded": false,
+          "detected": 0
+        },
+        {
+          "scenario": "scan_ports",
+          "expected_attack": 1,
+          "p_attack": 1.9611317839007825e-05,
+          "q_values": [
+            10.105523109436035,
+            -1.9060777425765991,
+            -9.876365661621094
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 29.510855994885787,
+          "degraded": false,
+          "detected": 0
+        },
+        {
+          "scenario": "scan_ports",
+          "expected_attack": 1,
+          "p_attack": 0.0,
+          "q_values": [
+            8.66331672668457,
+            -1.9739766120910645,
+            -3.609839916229248
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 38.68720500031486,
+          "degraded": false,
+          "detected": 0
+        }
+      ]
+    },
+    {
+      "scenario": "syn_flood_ddos",
+      "description": "DDoS SYN flood volumétrique",
+      "expected_attack": 1,
+      "n_flows": 50,
+      "coverage": 0.9744,
+      "p_attack_mean": 0.0,
+      "p_attack_p95": 0.0,
+      "action_counts": {
+        "autoriser": 50,
+        "alerter": 0,
+        "bloquer": 0
+      },
+      "latency_median_ms": 31.383,
+      "latency_p95_ms": 41.169,
+      "degraded_count": 0,
+      "confusion": {
+        "TP": 0,
+        "TN": 0,
+        "FP": 0,
+        "FN": 50,
+        "fpr": 0.0,
+        "recall": 0.0,
+        "precision": 0.0,
+        "f1": 0.0
+      },
+      "fpr": 0.0,
+      "recall": 0.0,
+      "precision": 0.0,
+      "f1": 0.0,
+      "samples": [
+        {
+          "scenario": "syn_flood_ddos",
+          "expected_attack": 1,
+          "p_attack": 0.0,
+          "q_values": [
+            111.59536743164062,
+            -7.536937236785889,
+            36.69186019897461
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 31.248417995811906,
+          "degraded": false,
+          "detected": 0
+        },
+        {
+          "scenario": "syn_flood_ddos",
+          "expected_attack": 1,
+          "p_attack": 0.0,
+          "q_values": [
+            183.1015625,
+            -11.92470645904541,
+            62.209556579589844
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 31.364064001536462,
+          "degraded": false,
+          "detected": 0
+        },
+        {
+          "scenario": "syn_flood_ddos",
+          "expected_attack": 1,
+          "p_attack": 0.0,
+          "q_values": [
+            77.12571716308594,
+            -5.421808242797852,
+            24.391000747680664
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 42.170346998318564,
+          "degraded": false,
+          "detected": 0
+        }
+      ]
+    },
+    {
+      "scenario": "bruteforce_ssh",
+      "description": "Brute force SSH",
+      "expected_attack": 1,
+      "n_flows": 50,
+      "coverage": 0.9744,
+      "p_attack_mean": 0.3881,
+      "p_attack_p95": 1.0,
+      "action_counts": {
+        "autoriser": 50,
+        "alerter": 0,
+        "bloquer": 0
+      },
+      "latency_median_ms": 32.203,
+      "latency_p95_ms": 46.638,
+      "degraded_count": 0,
+      "confusion": {
+        "TP": 0,
+        "TN": 0,
+        "FP": 0,
+        "FN": 50,
+        "fpr": 0.0,
+        "recall": 0.0,
+        "precision": 0.0,
+        "f1": 0.0
+      },
+      "fpr": 0.0,
+      "recall": 0.0,
+      "precision": 0.0,
+      "f1": 0.0,
+      "samples": [
+        {
+          "scenario": "bruteforce_ssh",
+          "expected_attack": 1,
+          "p_attack": 2.871732197023207e-17,
+          "q_values": [
+            9.260698318481445,
+            -1.9591190814971924,
+            -2.2987873554229736
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 28.998756999499165,
+          "degraded": false,
+          "detected": 0
+        },
+        {
+          "scenario": "bruteforce_ssh",
+          "expected_attack": 1,
+          "p_attack": 1.6590196090479214e-20,
+          "q_values": [
+            10.906698226928711,
+            -2.281209707260132,
+            -10.972912788391113
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 31.725556997116655,
+          "degraded": false,
+          "detected": 0
+        },
+        {
+          "scenario": "bruteforce_ssh",
+          "expected_attack": 1,
+          "p_attack": 1.4196530361863856e-26,
+          "q_values": [
+            9.379254341125488,
+            -2.108367443084717,
+            -3.41567063331604
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 29.828024002199527,
+          "degraded": false,
+          "detected": 0
+        }
+      ]
+    },
+    {
+      "scenario": "c2_beacon_exfil",
+      "description": "Beaconing C2 + exfiltration sortante",
+      "expected_attack": 1,
+      "n_flows": 50,
+      "coverage": 0.9744,
+      "p_attack_mean": 0.2939,
+      "p_attack_p95": 1.0,
+      "action_counts": {
+        "autoriser": 50,
+        "alerter": 0,
+        "bloquer": 0
+      },
+      "latency_median_ms": 31.475,
+      "latency_p95_ms": 44.047,
+      "degraded_count": 0,
+      "confusion": {
+        "TP": 0,
+        "TN": 0,
+        "FP": 0,
+        "FN": 50,
+        "fpr": 0.0,
+        "recall": 0.0,
+        "precision": 0.0,
+        "f1": 0.0
+      },
+      "fpr": 0.0,
+      "recall": 0.0,
+      "precision": 0.0,
+      "f1": 0.0,
+      "samples": [
+        {
+          "scenario": "c2_beacon_exfil",
+          "expected_attack": 1,
+          "p_attack": 0.9964829683303833,
+          "q_values": [
+            10.564059257507324,
+            -2.1083900928497314,
+            -10.410584449768066
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 41.442738998739514,
+          "degraded": false,
+          "detected": 0
+        },
+        {
+          "scenario": "c2_beacon_exfil",
+          "expected_attack": 1,
+          "p_attack": 4.790612680581417e-22,
+          "q_values": [
+            10.099221229553223,
+            -1.9402836561203003,
+            -9.867813110351562
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 36.22719499981031,
+          "degraded": false,
+          "detected": 0
+        },
+        {
+          "scenario": "c2_beacon_exfil",
+          "expected_attack": 1,
+          "p_attack": 2.1679259134543827e-06,
+          "q_values": [
+            11.901399612426758,
+            -2.5324881076812744,
+            -11.943229675292969
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 39.17829499550862,
+          "degraded": false,
+          "detected": 0
+        }
+      ]
+    },
+    {
+      "scenario": "low_and_slow",
+      "description": "Attaque furtive sous les seuils",
+      "expected_attack": 1,
+      "n_flows": 50,
+      "coverage": 0.9744,
+      "p_attack_mean": 0.2058,
+      "p_attack_p95": 0.7875,
+      "action_counts": {
+        "autoriser": 39,
+        "alerter": 0,
+        "bloquer": 11
+      },
+      "latency_median_ms": 30.613,
+      "latency_p95_ms": 47.618,
+      "degraded_count": 0,
+      "confusion": {
+        "TP": 11,
+        "TN": 0,
+        "FP": 0,
+        "FN": 39,
+        "fpr": 0.0,
+        "recall": 0.22,
+        "precision": 1.0,
+        "f1": 0.3607
+      },
+      "fpr": 0.0,
+      "recall": 0.22,
+      "precision": 1.0,
+      "f1": 0.3607,
+      "samples": [
+        {
+          "scenario": "low_and_slow",
+          "expected_attack": 1,
+          "p_attack": 0.8670648336410522,
+          "q_values": [
+            -17.8621826171875,
+            1.917595624923706,
+            13.637401580810547
+          ],
+          "action_index": 2,
+          "action": "bloquer",
+          "latency_ms": 31.535332003841177,
+          "degraded": false,
+          "detected": 1
+        },
+        {
+          "scenario": "low_and_slow",
+          "expected_attack": 1,
+          "p_attack": 0.7683379650115967,
+          "q_values": [
+            -17.814136505126953,
+            1.9156901836395264,
+            13.608488082885742
+          ],
+          "action_index": 2,
+          "action": "bloquer",
+          "latency_ms": 30.416963003517594,
+          "degraded": false,
+          "detected": 1
+        },
+        {
+          "scenario": "low_and_slow",
+          "expected_attack": 1,
+          "p_attack": 0.405345618724823,
+          "q_values": [
+            -4.987665176391602,
+            -0.6088476181030273,
+            2.181029796600342
+          ],
+          "action_index": 2,
+          "action": "bloquer",
+          "latency_ms": 31.860486000368837,
+          "degraded": false,
+          "detected": 1
+        }
+      ]
+    },
+    {
+      "scenario": "malformed_zero",
+      "description": "Cas limite : flux dégénéré (sans doute bénin/aberrent)",
+      "expected_attack": 0,
+      "n_flows": 50,
+      "coverage": 0.9744,
+      "p_attack_mean": 0.0008,
+      "p_attack_p95": 0.0008,
+      "action_counts": {
+        "autoriser": 50,
+        "alerter": 0,
+        "bloquer": 0
+      },
+      "latency_median_ms": 32.586,
+      "latency_p95_ms": 47.28,
+      "degraded_count": 0,
+      "confusion": {
+        "TP": 0,
+        "TN": 50,
+        "FP": 0,
+        "FN": 0,
+        "fpr": 0.0,
+        "recall": 0.0,
+        "precision": 0.0,
+        "f1": 0.0
+      },
+      "fpr": 0.0,
+      "recall": 0.0,
+      "precision": 0.0,
+      "f1": 0.0,
+      "samples": [
+        {
+          "scenario": "malformed_zero",
+          "expected_attack": 0,
+          "p_attack": 0.0008475160575471818,
+          "q_values": [
+            10.10486888885498,
+            -1.9148582220077515,
+            -9.875911712646484
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 26.553559000603855,
+          "degraded": false,
+          "detected": 0
+        },
+        {
+          "scenario": "malformed_zero",
+          "expected_attack": 0,
+          "p_attack": 0.0008475160575471818,
+          "q_values": [
+            10.10486888885498,
+            -1.9148582220077515,
+            -9.875911712646484
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 33.09480100142537,
+          "degraded": false,
+          "detected": 0
+        },
+        {
+          "scenario": "malformed_zero",
+          "expected_attack": 0,
+          "p_attack": 0.0008475160575471818,
+          "q_values": [
+            10.10486888885498,
+            -1.9148582220077515,
+            -9.875911712646484
+          ],
+          "action_index": 0,
+          "action": "autoriser",
+          "latency_ms": 39.602780001587234,
+          "degraded": false,
+          "detected": 0
+        }
+      ]
+    },
+    {
+      "scenario": "malformed_extreme",
+      "description": "Cas limite : valeurs extrêmes hors distribution",
+      "expected_attack": 0,
+      "n_flows": 50,
+      "coverage": 0.9744,
+      "p_attack_mean": 0.0,
+      "p_attack_p95": 0.0,
+      "action_counts": {
+        "autoriser": 0,
+        "alerter": 50,
+        "bloquer": 0
+      },
+      "latency_median_ms": 31.517,
+      "latency_p95_ms": 38.153,
+      "degraded_count": 0,
+      "confusion": {
+        "TP": 0,
+        "TN": 0,
+        "FP": 50,
+        "FN": 0,
+        "fpr": 1.0,
+        "recall": 0.0,
+        "precision": 0.0,
+        "f1": 0.0
+      },
+      "fpr": 1.0,
+      "recall": 0.0,
+      "precision": 0.0,
+      "f1": 0.0,
+      "samples": [
+        {
+          "scenario": "malformed_extreme",
+          "expected_attack": 0,
+          "p_attack": 0.0,
+          "q_values": [
+            -896591331328.0,
+            61349400576.0,
+            -78378582016.0
+          ],
+          "action_index": 1,
+          "action": "alerter",
+          "latency_ms": 32.82056800526334,
+          "degraded": false,
+          "detected": 1
+        },
+        {
+          "scenario": "malformed_extreme",
+          "expected_attack": 0,
+          "p_attack": 0.0,
+          "q_values": [
+            -875596677120.0,
+            58678648832.0,
+            -77213597696.0
+          ],
+          "action_index": 1,
+          "action": "alerter",
+          "latency_ms": 28.425256001355592,
+          "degraded": false,
+          "detected": 1
+        },
+        {
+          "scenario": "malformed_extreme",
+          "expected_attack": 0,
+          "p_attack": 0.0,
+          "q_values": [
+            -883549667328.0,
+            59472916480.0,
+            -78261108736.0
+          ],
+          "action_index": 1,
+          "action": "alerter",
+          "latency_ms": 32.7031260021613,
+          "degraded": false,
+          "detected": 1
+        }
+      ]
+    }
+  ],
+  "global_metrics": {
+    "flows_total": 500,
+    "confusion": {
+      "TP": 58,
+      "TN": 90,
+      "FP": 60,
+      "FN": 292
+    },
+    "fpr": 0.4,
+    "recall": 0.1657,
+    "precision": 0.4915,
+    "f1": 0.2479,
+    "benign_fpr": 0.2,
+    "mean_latency_p50_ms": 31.839
+  },
+  "anomalies": [
+    {
+      "code": "DOS_FALSE_NEGATIVE",
+      "scenario": "udp_flood",
+      "severity": "HIGH",
+      "detail": "Recall 0.0 < 0.5 sur DoS evident",
+      "evidence": {
+        "confusion": {
+          "TP": 0,
+          "TN": 0,
+          "FP": 0,
+          "FN": 50,
+          "fpr": 0.0,
+          "recall": 0.0,
+          "precision": 0.0,
+          "f1": 0.0
+        },
+        "action_counts": {
+          "autoriser": 50,
+          "alerter": 0,
+          "bloquer": 0
+        }
+      }
+    },
+    {
+      "code": "DQN_OBSERVER_MISALIGNED",
+      "scenario": "udp_flood",
+      "severity": "MEDIUM",
+      "detail": "Observateur haut (p=0.6516) mais 50 action(s) 'autoriser'",
+      "evidence": {
+        "action_counts": {
+          "autoriser": 50,
+          "alerter": 0,
+          "bloquer": 0
+        },
+        "p_attack_mean": 0.6516
+      }
+    },
+    {
+      "code": "DQN_OBSERVER_MISALIGNED",
+      "scenario": "icmp_flood",
+      "severity": "MEDIUM",
+      "detail": "Observateur haut (p=0.9934) mais 3 action(s) 'autoriser'",
+      "evidence": {
+        "action_counts": {
+          "autoriser": 3,
+          "alerter": 1,
+          "bloquer": 46
+        },
+        "p_attack_mean": 0.9934
+      }
+    },
+    {
+      "code": "OBSERVER_INOPERANT",
+      "scenario": "scan_ports",
+      "severity": "MEDIUM",
+      "detail": "p_attaque moyen 0.001 <= 0.01 malgre attaque attendue",
+      "evidence": {
+        "p_attack_mean": 0.001,
+        "p_attack_p95": 0.0056
+      }
+    },
+    {
+      "code": "DOS_FALSE_NEGATIVE",
+      "scenario": "syn_flood_ddos",
+      "severity": "HIGH",
+      "detail": "Recall 0.0 < 0.5 sur DoS evident",
+      "evidence": {
+        "confusion": {
+          "TP": 0,
+          "TN": 0,
+          "FP": 0,
+          "FN": 50,
+          "fpr": 0.0,
+          "recall": 0.0,
+          "precision": 0.0,
+          "f1": 0.0
+        },
+        "action_counts": {
+          "autoriser": 50,
+          "alerter": 0,
+          "bloquer": 0
+        }
+      }
+    },
+    {
+      "code": "OBSERVER_INOPERANT",
+      "scenario": "syn_flood_ddos",
+      "severity": "MEDIUM",
+      "detail": "p_attaque moyen 0.0 <= 0.01 malgre attaque attendue",
+      "evidence": {
+        "p_attack_mean": 0.0,
+        "p_attack_p95": 0.0
+      }
+    }
+  ]
+}

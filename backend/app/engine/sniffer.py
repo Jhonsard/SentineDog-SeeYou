@@ -25,15 +25,21 @@ class NetworkSniffer:
         """
         Intercepte les paquets depuis le thread Scapy et les injecte
         dans la boucle d'événements principale de manière thread-safe.
+        Utilise loop.call_soon_threadsafe pour éviter les problèmes de concurrence.
         """
         if not self._keep_running:
             return
-        try:
-            inserted = self.packet_queue.put_nowait_with_metrics(packet)
-            if not inserted:
-                pass  # drop déjà compté et loggé dans PacketQueueManager
-        except Exception as e:
-            logger.error(f"Erreur d'injection du paquet dans la queue: {str(e)}")
+
+        def _enqueue():
+            try:
+                inserted = self.packet_queue.put_nowait_with_metrics(packet)
+                if not inserted:
+                    pass  # drop déjà compté et loggé dans PacketQueueManager
+            except Exception as e:
+                logger.error(f"Erreur d'injection du paquet dans la queue: {str(e)}")
+
+        # Utiliser call_soon_threadsafe pour une injection thread-safe dans l'event loop
+        self._loop.call_soon_threadsafe(_enqueue)
 
     def _run_sniff(self) -> None:
         """

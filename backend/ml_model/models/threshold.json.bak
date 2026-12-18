@@ -1,0 +1,12 @@
+{
+  "lignes_validation": 871,
+  "modele": "MLP fine-tuné (repris des poids CIC, lr=1e-4)",
+  "rappel_validation": 1.0,
+  "regle": "rappel maximal sous contrainte TFP <= 1 % sur la validation",
+  "seed": 42,
+  "seuil": 0.5411332845687866,
+  "test_utilise": false,
+  "tfp_max": 0.01,
+  "tfp_validation": 0.0,
+  "validation_issue_de": "train.csv (15 %, prélevés avant rééquilibrage)"
+}

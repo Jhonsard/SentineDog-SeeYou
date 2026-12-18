@@ -32,6 +32,58 @@ class Alert(Base):
     event_count: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     node_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("nodes.id"), nullable=True)
     node: Mapped[Optional["Node"]] = relationship("Node", back_populates="alerts")
+    # --- Score de risque (Phase 2) ---
+    risk_score: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
+    risk_contributions: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    decision: Mapped[Optional[str]] = mapped_column(String(20), nullable=True, index=True)
+    # --- Verrouillage traitement concurrent (C5) ---
+    locked_by: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    locked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+class BlockedRule(Base):
+    """
+    Règle de blocage IP gérée par MitigationService.
+    Cycle de vie : PENDING -> ACTIVE -> CANCELLED | EXPIRED.
+    Phase 4: review_status (A_REVOIR, CONFIRME, DEBLOQUE) pour revue humaine.
+    Phase 6: dry_run indicateur visible dans l'interface de revue.
+    """
+    __tablename__ = "blocked_rules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    ip_address: Mapped[str] = mapped_column(String(45), index=True, nullable=False)
+    source: Mapped[str] = mapped_column(String(20), nullable=False)  # AUTO_SCORE, AI, MANUAL, MCP
+    score: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    alert_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    ttl: Mapped[int] = mapped_column(Integer, default=3600, nullable=False)  # 0 = permanent (no auto-expiry)
+    status: Mapped[str] = mapped_column(String(20), default="PENDING", nullable=False, index=True)
+    reason: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    chain: Mapped[str] = mapped_column(String(10), default="INPUT", nullable=False)
+    validated_by: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    validated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    # Phase 4: review fields
+    review_status: Mapped[Optional[str]] = mapped_column(String(20), nullable=True, index=True)  # A_REVOIR, CONFIRME, DEBLOQUE
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Phase 6: dry-run indicator
+    dry_run: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+class AuditLog(Base):
+    """Trace persistante des actions de contrôle (journal d'audit).
+
+    Alimentée par les routes qui modifient l'état du système : sessions,
+    comptes, verrou et blocage d'alertes, moteur, agent, pare-feu et clés.
+    """
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    timestamp: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+    actor: Mapped[str] = mapped_column(String(100), index=True)
+    action: Mapped[str] = mapped_column(String(120), index=True)
+    target: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 class User(Base):
     """
@@ -96,7 +148,7 @@ class Campus(Base):
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    
+
     # Relations
     departments: Mapped[list["Department"]] = relationship("Department", back_populates="campus", cascade="all, delete-orphan")
 
@@ -113,7 +165,7 @@ class Department(Base):
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    
+
     # Relations
     campus: Mapped["Campus"] = relationship("Campus", back_populates="departments")
     nodes: Mapped[list["Node"]] = relationship("Node", back_populates="department", cascade="all, delete-orphan")
@@ -131,31 +183,31 @@ class Node(Base):
     hostname: Mapped[str] = mapped_column(String(255), nullable=False)
     ip_address: Mapped[str] = mapped_column(String(45), nullable=False)  # IPv4 ou IPv6
     port: Mapped[int] = mapped_column(Integer, default=22)  # Port SSH par défaut
-    
+
     # Type de connexion
     connection_type: Mapped[str] = mapped_column(String(20), default="ssh")  # "ssh" ou "tls"
-    
+
     # Credentials SSH/TLS
     ssh_username: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     ssh_key_path: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     tls_cert_path: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
-    
+
     # Statut du nœud
     status: Mapped[str] = mapped_column(String(20), default="unknown")  # "online", "offline", "error", "unknown"
     last_seen: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_check: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    
+
     # Statistiques de trafic
     total_packets: Mapped[int] = mapped_column(Integer, default=0)
     total_alerts: Mapped[int] = mapped_column(Integer, default=0)
     network_load: Mapped[Optional[float]] = mapped_column(Float, nullable=True)  # en Mbps
-    
+
     # Métadonnées
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
-    
+
     # Relations
     department: Mapped["Department"] = relationship("Department", back_populates="nodes")
-    alerts: Mapped[list["Alert"]] = relationship("Alert", back_populates="node", cascade="all, delete-orphan") 
+    alerts: Mapped[list["Alert"]] = relationship("Alert", back_populates="node", cascade="all, delete-orphan")

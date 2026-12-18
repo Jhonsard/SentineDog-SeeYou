@@ -1,0 +1,58 @@
+{
+  "config": {
+    "mode": "colab",
+    "data_dir": "/content/drive/MyDrive/tfc_data",
+    "export_dir": "/content/drive/MyDrive/tfc_export",
+    "observer_path": "/content/drive/MyDrive/SeeYou.keras",
+    "episodes": 500,
+    "observer_dropout": 0.3,
+    "n_features": 78,
+    "state_dim": 79,
+    "num_actions": 3,
+    "gamma": 0.95,
+    "batch_size": 128,
+    "buffer_size": 100000,
+    "target_update_freq": 500,
+    "learning_rate": 0.001,
+    "max_steps_per_episode": 256,
+    "double_dqn": true,
+    "epsilon_start": 1.0,
+    "epsilon_end": 0.05,
+    "epsilon_decay": 0.995,
+    "reward_benign_allow": 1.0,
+    "reward_benign_alert": -2.0,
+    "reward_benign_block": -10.0,
+    "reward_attack_allow": -20.0,
+    "reward_attack_alert": 5.0,
+    "reward_attack_block": 10.0,
+    "dos_fn_multiplier": 3.0
+  },
+  "train": {
+    "final_reward": NaN,
+    "final_loss": NaN,
+    "final_epsilon": 0.08157186144027828,
+    "train_steps": 127873
+  },
+  "test": {
+    "n": 329968,
+    "reward_moyen": 2.1363,
+    "actions": {
+      "autoriser": 262708,
+      "alerter": 14864,
+      "bloquer": 52396
+    },
+    "confusion": {
+      "TP": 50339,
+      "TN": 262574,
+      "FP": 16921,
+      "FN": 134
+    },
+    "recall": 0.9973,
+    "fpr": 0.0605,
+    "precision": 0.7484,
+    "f1": 0.8551,
+    "benins_bloques_pct": 0.959,
+    "attaques_laissees_pct": 0.265
+  },
+  "elapsed_s": 37.8
+}

@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     """
     APP_NAME: str = "IDS-IPS-ULPGL"
 
-    NETWORK_INTERFACE: str = Field(default="wlan0")
+    NETWORK_INTERFACE: str = Field(default="vboxnet0")
     ALERT_THRESHOLD_PORT_SCAN: int = Field(default=10)
     ALERT_THRESHOLD_SYN_FLOOD: int = Field(default=100)
 
@@ -60,6 +60,54 @@ class Settings(BaseSettings):
 
     IPTABLES_TIMEOUT_SECONDS: int = Field(default=2, ge=1, le=30)
     IPTABLES_MAX_RETRIES: int = Field(default=3, ge=1, le=10)
+    IPTABLES_DRY_RUN: bool = Field(
+        default=True,
+        description="Si vrai (défaut), FirewallManager simule les appels iptables : aucune commande système n'est lancée. Placer False explicitement pour activer le blocage réel.",
+    )
+    IPTABLES_CHAIN: str = Field(
+        default="INPUT",
+        description="Chaîne iptables cible (INPUT par défaut, FORWARD si passerelle).",
+    )
+    PROTECTED_IPS: list[str] = Field(
+        default_factory=lambda: ["127.0.0.1", "::1"],
+        description="IPs jamais bloquables (localhost, passerelle, DNS, serveur, admin, plages configurées).",
+    )
+
+    # --- Score de risque et décision automatique (Phase 2) ---
+    RISK_WEIGHT_HEURISTICS: int = Field(default=30, ge=0, le=100)
+    RISK_WEIGHT_BASELINE: int = Field(default=20, ge=0, le=100)
+    RISK_WEIGHT_CLASSIFIER: int = Field(default=25, ge=0, le=100)
+    RISK_WEIGHT_LEXICAL: int = Field(default=10, ge=0, le=100)
+    RISK_WEIGHT_CONTEXT: int = Field(default=15, ge=0, le=100)
+    RISK_BLOCK_THRESHOLD: int = Field(default=85, ge=0, le=100)
+    RISK_REVIEW_THRESHOLD: int = Field(default=60, ge=0, le=100)
+    RISK_MIN_INDEPENDENT_SOURCES: int = Field(default=2, ge=1, le=5)
+    RISK_MAX_SCORE_FEW_SOURCES: int = Field(default=84, ge=0, le=100)
+    CRITICAL_HOSTS: list[str] = Field(
+        default_factory=list,
+        description="Hôtes/services critiques dont la sensibilite augmente le score de contexte.",
+    )
+    CRITICAL_PORTS: list[int] = Field(
+        default_factory=lambda: [22, 443, 3306, 3389, 5432, 6379, 8080],
+        description="Ports critiques dont la sensibilite augmente le score de contexte.",
+    )
+    REPUTATION_WINDOW_SECONDS: int = Field(
+        default=3600,
+        description="Fenetre glissante (secondes) pour le calcul de la reputation d'une IP.",
+    )
+
+    # --- Empreinte TLS/JA3 (Phase 4) ---
+    RISK_WEIGHT_JA3: int = Field(default=10, ge=0, le=100)
+    JA3_ALLOWLIST: list[str] = Field(
+        default_factory=list,
+        description="Empreintes JA3 connues et legitimes (non penalisees). Vide par défaut.",
+    )
+    JA3_UNKNOWN_SCORE: float = Field(
+        default=0.6,
+        ge=0.0,
+        le=1.0,
+        description="Score assigne a une empreinte JA3 inconnue (non presente dans la allowlist).",
+    )
 
     RATE_LIMIT_ENABLED: bool = Field(default=True)
     RATE_LIMIT_AUTH_REQUESTS: int = Field(default=5, ge=1, le=100)
