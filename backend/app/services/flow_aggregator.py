@@ -68,7 +68,7 @@ def compute_active_idle(timestamps, threshold_s: float = 5.0) -> Dict[str, float
     out["idle_mean"], out["idle_std"], out["idle_max"], out["idle_min"] = stats(idle)
     return out
 
-# 78 noms ordonnés depuis feature_columns.json (chargés dynamiquement).
+# 70 noms ordonnés depuis feature_columns.json (chargés dynamiquement).
 FEATURE_COLUMNS_PATH = "ml_model/models/feature_columns.json"
 
 @dataclass
@@ -290,10 +290,23 @@ class FlowAggregator:
         try:
             with open(self.feature_columns_path, "r", encoding="utf-8") as f:
                 names = json.load(f)
-            if len(names) != 78:
-                logger.warning(
-                    "feature_columns.json contient %d noms (attendu 78)", len(names)
-                )
+            if not names:
+                logger.error("feature_columns.json est vide: %s", self.feature_columns_path)
+                return []
+            # Cohérence avec la liste de référence du modèle si elle existe.
+            features_ref = "ml_model/models/tree/features.json"
+            try:
+                with open(features_ref, "r", encoding="utf-8") as f:
+                    ref = json.load(f)
+                if list(ref) != list(names):
+                    logger.warning(
+                        "feature_columns.json (%d noms) diffère de %s (%d noms)",
+                        len(names), features_ref, len(ref),
+                    )
+            except FileNotFoundError:
+                pass
+            except Exception as exc:
+                logger.warning("Comparaison avec %s impossible: %s", features_ref, exc)
             return list(names)
         except Exception as exc:
             logger.error("feature_columns.json illisible: %s", exc)

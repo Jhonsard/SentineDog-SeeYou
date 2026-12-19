@@ -189,6 +189,9 @@ class PacketProcessor:
         self.risk_scorer = RiskScorer()
         self.decision_engine = DecisionEngine()
         self._clock = time.time
+        # Instrumentation flux (B5) : compteur et drapeau d'erreur unique
+        self._flow_dump_count = 0
+        self._flow_dump_error_logged = False
 
     def _extract_features(self, packet: scapy.Packet) -> Optional[Dict[str, Any]]:
         if not packet.haslayer(IP):
@@ -691,6 +694,54 @@ class PacketProcessor:
             await asyncio.sleep(self.TRACKER_CLEANUP_INTERVAL)
             self.cleanup_trackers()
 
+    def _dump_flow_debug(self, flow_key, flow, row, p_attack, action) -> None:
+        """Instrumentation optionnelle des flux évalués (FLOW_DEBUG_DUMP_ENABLED=false par défaut)."""
+        if not getattr(settings, "FLOW_DEBUG_DUMP_ENABLED", False):
+            return
+        if firewall_manager.is_protected(flow_key.src_ip):
+            return
+        max_lines = int(getattr(settings, "FLOW_DEBUG_DUMP_MAX", 600) or 0)
+        if max_lines <= 0 or self._flow_dump_count >= max_lines:
+            return
+        self._flow_dump_count += 1
+        try:
+            import os
+            from pathlib import Path
+            path = getattr(settings, "FLOW_DEBUG_DUMP_PATH", "backend/logs/flow_dump.jsonl")
+            if path.startswith("backend/") and Path.cwd().name == "backend":
+                path = path[len("backend/"):]
+            record = {
+                "ts": time.time(),
+                "src_ip": flow_key.src_ip,
+                "dst_ip": flow_key.dst_ip,
+                "dst_port": flow_key.dst_port,
+                "protocol": flow_key.protocol,
+                "n_packets": int(flow.total_packets),
+                "duration": float(flow.duration),
+                "features": {k: float(v) for k, v in row.items()},
+                "p_attaque": p_attack,
+                "action": action,
+            }
+            line = json.dumps(record, ensure_ascii=False)
+
+            def _write():
+                try:
+                    parent = os.path.dirname(path)
+                    if parent:
+                        os.makedirs(parent, exist_ok=True)
+                    with open(path, "a", encoding="utf-8") as fh:
+                        fh.write(line + "\n")
+                except Exception as exc:
+                    if not self._flow_dump_error_logged:
+                        self._flow_dump_error_logged = True
+                        logger.warning("flow_dump: écriture impossible (%s), instrumentation ignorée", exc)
+
+            asyncio.create_task(asyncio.to_thread(_write))
+        except Exception as exc:
+            if not self._flow_dump_error_logged:
+                self._flow_dump_error_logged = True
+                logger.warning("flow_dump: préparation impossible (%s), instrumentation ignorée", exc)
+
     async def start_processing(self, packet_queue: PacketQueueManager) -> None:
         self._is_running = True
         self._cleanup_task = asyncio.create_task(self._periodic_cleanup_loop())
@@ -845,6 +896,7 @@ class PacketProcessor:
                 if key in flow_aggregator._flow_order:
                     flow_aggregator._flow_order.remove(key)
             self._agent_cache[src] = {"action": action, "p_attaque": p, "ts": now}
+            self._dump_flow_debug(flow.key, flow, row, p, action)
 
     async def _flow_eval_loop(self) -> None:
         """Boucle d'evaluation : ne meurt jamais sur une erreur isolee (P0)."""
