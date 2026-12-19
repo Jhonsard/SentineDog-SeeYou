@@ -277,8 +277,8 @@ class PacketProcessor:
         self.generic_event_tracker[src_ip][attack_id] += 1
         current_count = self.generic_event_tracker[src_ip][attack_id]
 
-        desc = custom_desc or f"Activité détectée : {attack_info['name']}"
-        desc += f" [Total occurrences pour cette IP: {current_count}]"
+        base_desc = custom_desc or f"Activité détectée : {attack_info['name']}"
+        desc = base_desc + f" [Total occurrences pour cette IP: {current_count}]"
 
         alert_info = {
             "source_ip": src_ip,
@@ -304,39 +304,86 @@ class PacketProcessor:
         async def _coalesce_and_emit():
             async with self._coalesce_lock:
                 entry = self._alert_coalesce.get(key)
-                now = time.time()
 
                 if entry is None:
-                    # Première alerte pour cette clé : émettre immédiatement et démarrer la fenêtre
+                    # Première alerte pour cette clé : créer la ligne immédiatement.
+                    # Le callback pose alert_info['id'] après l'INSERT.
                     asyncio.create_task(self.alert_callback(alert_info))
 
-                    # Programmer le flush à la fin de la fenêtre
+                    # Fin de fenêtre : UPDATE de la ligne créée (jamais un nouvel INSERT).
                     async def _flush():
                         await asyncio.sleep(coalesce_window)
                         async with self._coalesce_lock:
                             entry = self._alert_coalesce.pop(key, None)
-                            if entry and entry["count"] > 1:
-                                # Mettre à jour event_count de l'alerte existante en base
-                                # On émet une alerte de mise à jour avec le compteur final
-                                flush_alert = dict(entry["first_alert"])
-                                flush_alert["event_count"] = entry["count"]
-                                flush_alert["description"] = flush_alert["description"].replace(
-                                    f"[Total occurrences pour cette IP: 1]",
-                                    f"[Total occurrences pour cette IP: {entry['count']} (coalescé sur {coalesce_window}s)]"
-                                )
-                                asyncio.create_task(self.alert_callback(flush_alert))
+                        if entry and entry["count"] > 1:
+                            await self._update_coalesced_alert(entry, coalesce_window)
 
                     self._alert_coalesce[key] = {
                         "count": 1,
                         "first_alert": alert_info,
-                        "timer": asyncio.create_task(_flush())
+                        "base_desc": base_desc,
+                        "last_ts": time.time(),
+                        "timer": asyncio.create_task(_flush()),
                     }
                 else:
                     # Alerte subséquente dans la fenêtre : incrémenter le compteur seulement
                     entry["count"] += 1
+                    entry["last_ts"] = time.time()
                     # Ne pas émettre de nouvelle alerte, ne pas créer de nouvelle tâche
 
         asyncio.create_task(_coalesce_and_emit())
+
+    async def _update_coalesced_alert(self, entry: Dict[str, Any], coalesce_window: int) -> None:
+        """UPDATE de la ligne d'alerte initiale avec le cumul de la fenêtre.
+
+        N'appelle jamais alert_callback (pas de second INSERT). Si l'id n'est
+        pas encore posé (insertion en cours), réessaie un nombre borné de fois.
+        """
+        from datetime import datetime, timezone
+        from app.core.dependencies import SessionLocal
+        from app.db.models import Alert
+
+        count = entry["count"]
+        description = (
+            f"{entry['base_desc']} [Total occurrences pour cette IP: {count} "
+            f"(coalescé sur {coalesce_window}s)]"
+        )[:500]
+        last_ts = entry.get("last_ts", time.time())
+
+        def _write(alert_id: int) -> bool:
+            with SessionLocal() as db:
+                db_alert = db.get(Alert, alert_id)
+                if db_alert is None:
+                    return False
+                db_alert.event_count = count
+                db_alert.description = description
+                db_alert.timestamp = datetime.fromtimestamp(last_ts, tz=timezone.utc).replace(tzinfo=None)
+                db.commit()
+                return True
+
+        for _attempt in range(5):
+            alert_id = entry["first_alert"].get("id")
+            if alert_id is not None:
+                try:
+                    ok = await asyncio.to_thread(_write, alert_id)
+                    if ok:
+                        logger.info(
+                            "Coalescence: alerte #%s mise à jour (event_count=%d, fenêtre=%ds)",
+                            alert_id, count, coalesce_window,
+                        )
+                    else:
+                        logger.warning(
+                            "Coalescence: alerte #%s introuvable en base, cumul %d ignoré",
+                            alert_id, count,
+                        )
+                except Exception as exc:
+                    logger.error("Coalescence: échec UPDATE alerte #%s: %s", alert_id, exc)
+                return
+            await asyncio.sleep(0.2)
+        logger.warning(
+            "Coalescence: id de l'alerte initiale indisponible après 5 essais, cumul %d non appliqué",
+            count,
+        )
 
     def _inspect_heuristics(self, features: Dict[str, Any]) -> None:
         """

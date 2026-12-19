@@ -72,9 +72,12 @@ class AlertManager:
         """
         def _write() -> None:
             with self.db_session_factory() as db:
+                # Ne jamais transmettre 'id' : la base génère l'identifiant.
+                # Un dict réutilisé (coalescence) peut déjà porter l'id d'une
+                # alerte existante ; le réutiliser provoque un UNIQUE constraint failed.
                 model_fields = {
-                    k: v for k, v in alert_data.items() 
-                    if hasattr(Alert, k) and not isinstance(v, (set, deque))
+                    k: v for k, v in alert_data.items()
+                    if k != "id" and hasattr(Alert, k) and not isinstance(v, (set, deque))
                 }
                 db_alert = Alert(**model_fields)
                 db.add(db_alert)
