@@ -1,8 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, status, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, status, WebSocket, WebSocketDisconnect, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import func
-from typing import Dict, Any, List
-from datetime import datetime, timedelta
+from sqlalchemy import func, case, or_
+from typing import Dict, Any, List, Optional
+from datetime import datetime, timedelta, timezone
 
 from app.core.dependencies import get_db, get_current_admin_user
 from app.db.models import Alert, User
@@ -236,3 +236,322 @@ def get_alerts_history(db: Session = Depends(get_db)):
         })
         
     return history 
+
+
+# ---------------------------------------------------------------------------
+# Recherche et groupement d'alertes (Backend V2) - ajouts rétro-compatibles
+# ---------------------------------------------------------------------------
+
+_ALLOWED_PROTOCOLS = {"TCP", "UDP", "ICMP", "UNKNOWN"}
+_ALLOWED_SEVERITIES = {"normal", "warning", "critique", "tres_critique"}
+_ALLOWED_STATUSES = {"blocked", "pending", "unblocked"}
+_ALLOWED_GROUP_BY = {"ip", "protocol", "severity", "type"}
+_SEVERITY_RANK = {"normal": 1, "warning": 2, "critique": 3, "tres_critique": 4}
+_RANK_SEVERITY = {v: k for k, v in _SEVERITY_RANK.items()}
+
+
+def _parse_iso_dt(value: str, field_name: str) -> datetime:
+    """Parse une date ISO et la ramène en UTC naïf (format stocké en base)."""
+    try:
+        raw = value.strip()
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Paramètre '{field_name}' invalide (format ISO 8601 attendu).",
+        )
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _build_alert_filters(
+    ip: Optional[str],
+    protocol: Optional[str],
+    severity: Optional[str],
+    status_filter: Optional[str],
+    alert_type: Optional[str],
+    since: Optional[str],
+    until: Optional[str],
+    q: Optional[str],
+) -> list:
+    """Valide les filtres (énumérations strictes) et retourne les conditions SQL."""
+    conditions = []
+    if ip is not None:
+        ip = ip.strip()
+        if not ip or len(ip) > 45:
+            raise HTTPException(status_code=400, detail="Paramètre 'ip' invalide.")
+        conditions.append(Alert.source_ip == ip)
+    if protocol is not None:
+        proto = protocol.strip().upper()
+        if proto not in _ALLOWED_PROTOCOLS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Paramètre 'protocol' invalide (valeurs: {sorted(_ALLOWED_PROTOCOLS)}).",
+            )
+        conditions.append(Alert.protocol == proto)
+    if severity is not None:
+        sev = severity.strip().lower()
+        if sev not in _ALLOWED_SEVERITIES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Paramètre 'severity' invalide (valeurs: {sorted(_ALLOWED_SEVERITIES)}).",
+            )
+        conditions.append(Alert.severity == sev)
+    if status_filter is not None:
+        st = status_filter.strip().lower()
+        if st not in _ALLOWED_STATUSES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Paramètre 'status' invalide (valeurs: {sorted(_ALLOWED_STATUSES)}).",
+            )
+        if st == "blocked":
+            conditions.append(Alert.is_blocked == True)  # noqa: E712
+        elif st == "pending":
+            conditions.append(Alert.is_blocked == False)  # noqa: E712
+            conditions.append(Alert.decision == "pending")
+        else:  # unblocked
+            conditions.append(Alert.is_blocked == False)  # noqa: E712
+            conditions.append(or_(Alert.decision.is_(None), Alert.decision != "pending"))
+    if alert_type is not None:
+        at = alert_type.strip()
+        if not at or len(at) > 100:
+            raise HTTPException(status_code=400, detail="Paramètre 'alert_type' invalide.")
+        conditions.append(Alert.alert_type == at)
+    if since is not None:
+        conditions.append(Alert.timestamp >= _parse_iso_dt(since, "since"))
+    if until is not None:
+        conditions.append(Alert.timestamp <= _parse_iso_dt(until, "until"))
+    if q is not None:
+        term = q.strip()
+        if len(term) > 200:
+            raise HTTPException(status_code=400, detail="Paramètre 'q' trop long (200 max).")
+        if term:
+            like = f"%{term}%"
+            conditions.append(or_(
+                Alert.description.ilike(like),
+                Alert.source_ip.ilike(like),
+                Alert.destination_ip.ilike(like),
+                Alert.alert_type.ilike(like),
+            ))
+    return conditions
+
+
+def _alert_to_history_dict(alert: Alert) -> Dict[str, Any]:
+    """Même forme que /alerts/history."""
+    if alert.timestamp:
+        if isinstance(alert.timestamp, str):
+            formatted_timestamp = alert.timestamp.replace(" ", "T")
+        else:
+            formatted_timestamp = alert.timestamp.isoformat()
+    else:
+        formatted_timestamp = None
+    return {
+        "id": alert.id,
+        "source_ip": alert.source_ip,
+        "destination_ip": alert.destination_ip,
+        "source_port": alert.source_port,
+        "destination_port": alert.destination_port,
+        "protocol": alert.protocol,
+        "alert_type": alert.alert_type,
+        "description": alert.description,
+        "is_blocked": alert.is_blocked,
+        "is_manual_block": alert.is_manual_block,
+        "validated_by_admin": alert.validated_by_admin,
+        "severity": alert.severity,
+        "event_count": alert.event_count if hasattr(alert, "event_count") else 1,
+        "timestamp": formatted_timestamp,
+    }
+
+
+def _iso(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value.replace(" ", "T")
+    try:
+        return value.isoformat()
+    except Exception:
+        return str(value)
+
+
+@router.get("/search", summary="Recherche filtrée et paginée des alertes")
+def search_alerts(
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    ip: Optional[str] = Query(None, max_length=45),
+    protocol: Optional[str] = Query(None, max_length=10),
+    severity: Optional[str] = Query(None, max_length=20),
+    status: Optional[str] = Query(None, max_length=20),
+    alert_type: Optional[str] = Query(None, max_length=100),
+    since: Optional[str] = Query(None),
+    until: Optional[str] = Query(None),
+    q: Optional[str] = Query(None, max_length=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin_user),
+) -> Dict[str, Any]:
+    """Retourne {items, total, limit, offset}. Filtres validés, SQL paramétré."""
+    conditions = _build_alert_filters(ip, protocol, severity, status, alert_type, since, until, q)
+    try:
+        base = db.query(Alert)
+        if conditions:
+            base = base.filter(*conditions)
+        total = base.order_by(None).count()
+        rows = (
+            base.order_by(Alert.timestamp.desc(), Alert.id.desc())
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
+        return {
+            "items": [_alert_to_history_dict(a) for a in rows],
+            "total": int(total),
+            "limit": limit,
+            "offset": offset,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Erreur lors de la recherche des alertes : {exc}",
+        )
+
+
+@router.get("/grouped", summary="Alertes groupées par IP, protocole, sévérité ou type")
+def grouped_alerts(
+    by: str = Query("ip"),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    ip: Optional[str] = Query(None, max_length=45),
+    protocol: Optional[str] = Query(None, max_length=10),
+    severity: Optional[str] = Query(None, max_length=20),
+    status: Optional[str] = Query(None, max_length=20),
+    alert_type: Optional[str] = Query(None, max_length=100),
+    since: Optional[str] = Query(None),
+    until: Optional[str] = Query(None),
+    q: Optional[str] = Query(None, max_length=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin_user),
+) -> Dict[str, Any]:
+    """Retourne {groups, total_groups, total_alerts} via un seul GROUP BY SQL."""
+    by_key = by.strip().lower()
+    if by_key not in _ALLOWED_GROUP_BY:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Paramètre 'by' invalide (valeurs: {sorted(_ALLOWED_GROUP_BY)}).",
+        )
+    conditions = _build_alert_filters(ip, protocol, severity, status, alert_type, since, until, q)
+    sev_rank = case(
+        (Alert.severity == "tres_critique", 4),
+        (Alert.severity == "critique", 3),
+        (Alert.severity == "warning", 2),
+        (Alert.severity == "normal", 1),
+        else_=0,
+    )
+    try:
+        if by_key == "ip":
+            # GROUP BY (source_ip, protocol) : un seul SELECT, agrégation finale en Python.
+            qy = db.query(
+                Alert.source_ip.label("source_ip"),
+                Alert.protocol.label("protocol"),
+                func.count(Alert.id).label("cnt"),
+                func.min(Alert.timestamp).label("first_seen"),
+                func.max(Alert.timestamp).label("last_seen"),
+                func.max(sev_rank).label("max_rank"),
+                func.sum(case((Alert.is_blocked == True, 1), else_=0)).label("blocked_cnt"),  # noqa: E712
+                func.sum(case(
+                    ((Alert.is_blocked == False) & (Alert.decision == "pending"), 1),  # noqa: E712
+                    else_=0,
+                )).label("pending_cnt"),
+            )
+            if conditions:
+                qy = qy.filter(*conditions)
+            rows = qy.group_by(Alert.source_ip, Alert.protocol).all()
+
+            merged: Dict[str, Dict[str, Any]] = {}
+            for r in rows:
+                g = merged.get(r.source_ip)
+                if g is None:
+                    g = {
+                        "source_ip": r.source_ip,
+                        "count": 0,
+                        "protocols": {},
+                        "max_severity": "normal",
+                        "max_rank": 0,
+                        "first_seen": r.first_seen,
+                        "last_seen": r.last_seen,
+                        "blocked": False,
+                        "pending": False,
+                    }
+                    merged[r.source_ip] = g
+                g["count"] += int(r.cnt)
+                g["protocols"][r.protocol] = int(r.cnt)
+                if (r.max_rank or 0) > g["max_rank"]:
+                    g["max_rank"] = int(r.max_rank or 0)
+                if r.first_seen is not None and (g["first_seen"] is None or r.first_seen < g["first_seen"]):
+                    g["first_seen"] = r.first_seen
+                if r.last_seen is not None and (g["last_seen"] is None or r.last_seen > g["last_seen"]):
+                    g["last_seen"] = r.last_seen
+                if int(r.blocked_cnt or 0) > 0:
+                    g["blocked"] = True
+                if int(r.pending_cnt or 0) > 0:
+                    g["pending"] = True
+
+            groups = []
+            for g in merged.values():
+                g["max_severity"] = _RANK_SEVERITY.get(g.pop("max_rank"), "normal")
+                g["first_seen"] = _iso(g["first_seen"])
+                g["last_seen"] = _iso(g["last_seen"])
+                groups.append(g)
+            total_alerts = sum(g["count"] for g in groups)
+            total_groups = len(groups)
+            groups.sort(key=lambda g: (-g["count"], g["source_ip"]))
+            return {
+                "groups": groups[offset: offset + limit],
+                "total_groups": total_groups,
+                "total_alerts": total_alerts,
+            }
+
+        key_col = {
+            "protocol": Alert.protocol,
+            "severity": Alert.severity,
+            "type": Alert.alert_type,
+        }[by_key]
+        qy = db.query(
+            key_col.label("key"),
+            func.count(Alert.id).label("cnt"),
+            func.min(Alert.timestamp).label("first_seen"),
+            func.max(Alert.timestamp).label("last_seen"),
+            func.max(sev_rank).label("max_rank"),
+        )
+        if conditions:
+            qy = qy.filter(*conditions)
+        rows = qy.group_by(key_col).all()
+        groups = [
+            {
+                "key": r.key,
+                "count": int(r.cnt),
+                "max_severity": _RANK_SEVERITY.get(int(r.max_rank or 0), "normal"),
+                "first_seen": _iso(r.first_seen),
+                "last_seen": _iso(r.last_seen),
+            }
+            for r in rows
+        ]
+        total_alerts = sum(g["count"] for g in groups)
+        total_groups = len(groups)
+        groups.sort(key=lambda g: (-g["count"], str(g["key"])))
+        return {
+            "groups": groups[offset: offset + limit],
+            "total_groups": total_groups,
+            "total_alerts": total_alerts,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Erreur lors du groupement des alertes : {exc}",
+        )

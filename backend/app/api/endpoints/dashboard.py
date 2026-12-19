@@ -7,7 +7,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Dict, Any
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
-from sqlalchemy import func, text
+from sqlalchemy import func, text, select
 
 from app.core.dependencies import get_db, get_current_admin_user
 from app.db.models import Alert, BlockedRule
@@ -54,14 +54,13 @@ def get_dashboard_summary(
 
     # 5. Incidents ouverts = IP distinctes avec alerte critique/tres_critique sur 24h
     #    qui n'ont PAS de règle ACTIVE
-    subquery_active_ips = db.query(BlockedRule.ip_address).filter(
-        BlockedRule.status == "ACTIVE"
-    ).subquery()
+    # select() explicite (pas de Subquery) pour éviter le SAWarning de coercion.
+    active_ips_select = select(BlockedRule.ip_address).where(BlockedRule.status == "ACTIVE")
 
     open_incidents = db.query(func.count(func.distinct(Alert.source_ip))).filter(
         Alert.timestamp >= since_24h,
         Alert.severity.in_(["critique", "tres_critique"]),
-        ~Alert.source_ip.in_(subquery_active_ips)
+        ~Alert.source_ip.in_(active_ips_select)
     ).scalar() or 0
 
     # 6. État du sniffer
