@@ -214,6 +214,15 @@ async def app_lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("Impossible de démarrer CriticalTrigger : %s", e)
 
+    # Backend V2 : notifier d'incidents abonné au bus critical_events
+    try:
+        from app.services.incident_notifier import incident_notifier
+        incident_notifier.start()
+        app.state.incident_notifier = incident_notifier
+        logger.info("IncidentNotifier démarré.")
+    except Exception as e:
+        logger.warning("Impossible de démarrer IncidentNotifier : %s", e)
+
     app.state.engine_state = engine_state
     logger.info("Moteurs d'interception et d'analyse comportementale déployés avec succès.")
 
@@ -228,6 +237,14 @@ async def app_lifespan(app: FastAPI):
             await expire_task
         except asyncio.CancelledError:
             pass
+
+    # Arrêt du notifier d'incidents
+    incident_notifier = getattr(app.state, "incident_notifier", None)
+    if incident_notifier is not None:
+        try:
+            await incident_notifier.stop()
+        except Exception as e:
+            logger.warning("Erreur à l'arrêt d'IncidentNotifier : %s", e)
 
     # Arrêt du déclencheur critique
     critical_trigger = getattr(app.state, "critical_trigger", None)

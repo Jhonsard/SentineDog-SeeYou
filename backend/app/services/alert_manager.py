@@ -2,6 +2,8 @@ import smtplib
 import ssl
 import asyncio
 import logging
+import threading
+import time
 from collections import deque
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -10,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.dependencies import SessionLocal
 from app.db.models import Alert
+from app.services import smtp_client
 from app.services.websocket_manager import websocket_manager
 
 logger = logging.getLogger("ids_ips.alerts")
@@ -17,11 +20,28 @@ logger = logging.getLogger("ids_ips.alerts")
 class AlertManager:
     def __init__(self, db_session_factory: Callable[[], Session]) -> None:
         self.db_session_factory: Callable[[], Session] = db_session_factory
+        # Limiteur : au plus 1 e-mail par IP et par incident (fenêtre de silence).
+        self._email_limit_lock = threading.Lock()
+        self._email_last_sent: Dict[str, float] = {}
 
     def _sync_send_email_alert(self, alert_data: Dict[str, Any]) -> None:
         """
         Envoi d'email HTML/Texte avec gestion dynamique SSL/TLS.
+
+        Limité : au plus 1 e-mail par IP et par incident (EMAIL_INCIDENT_SILENCE_SECONDS),
+        sinon journalisé 'skipped'. Les e-mails d'authentification ne passent pas ici.
         """
+        source_ip = str(alert_data.get("source_ip") or "unknown")
+        if not getattr(settings, "EMAIL_NOTIFICATIONS_ENABLED", True):
+            logger.info("Alerte e-mail ignorée (notifications désactivées): ip=%s", source_ip)
+            return
+        silence = int(getattr(settings, "EMAIL_INCIDENT_SILENCE_SECONDS", 1800))
+        now = time.time()
+        with self._email_limit_lock:
+            last = self._email_last_sent.get(source_ip)
+            if last is not None and (now - last) <= silence:
+                logger.info("Alerte e-mail ignorée (skipped, 1 mail par IP et par incident): ip=%s", source_ip)
+                return
         required_configs = [
             settings.SMTP_SERVER, settings.SMTP_PORT, 
             settings.SMTP_USERNAME, settings.SMTP_PASSWORD, 
@@ -49,22 +69,15 @@ class AlertManager:
         message.attach(MIMEText(text_content, "plain", "utf-8"))
         message.attach(MIMEText(html_content, "html", "utf-8"))
 
-        context = ssl.create_default_context()
-        try:
-            # Gestion dynamique STARTTLS (587) vs SSL (465)
-            if settings.SMTP_PORT == 465:
-                with smtplib.SMTP_SSL(settings.SMTP_SERVER, settings.SMTP_PORT, context=context, timeout=10) as server:
-                    server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
-                    server.sendmail(settings.SMTP_SENDER_EMAIL, settings.ADMIN_EMAIL, message.as_string())
-            else:
-                with smtplib.SMTP(settings.SMTP_SERVER, settings.SMTP_PORT, timeout=10) as server:
-                    server.starttls(context=context)
-                    server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
-                    server.sendmail(settings.SMTP_SENDER_EMAIL, settings.ADMIN_EMAIL, message.as_string())
-            
-            logger.info(f"Email expédié avec succès à {settings.ADMIN_EMAIL}")
-        except Exception as e:
-            logger.error(f"Échec de l'envoi SMTP: {str(e)}")
+        result = smtp_client.send_message(message, settings.ADMIN_EMAIL)
+        if result.ok:
+            with self._email_limit_lock:
+                self._email_last_sent[source_ip] = time.time()
+        else:
+            logger.error(
+                "Échec de l'envoi SMTP à l'étape %s (%s)",
+                result.stage, result.error_class,
+            )
 
     async def _save_to_database(self, alert_data: Dict[str, Any]) -> None:
         """
@@ -92,10 +105,12 @@ class AlertManager:
         
         try:
             await self._save_to_database(alert_data)
-            tasks = [websocket_manager.broadcast(alert_data)]
-            if alert_data.get("severity") in ("critique", "tres_critique"):
-                tasks.append(asyncio.to_thread(self._sync_send_email_alert, alert_data))
-            await asyncio.gather(*tasks, return_exceptions=True)
+            # Plus d'e-mail par alerte : les e-mails critiques passent par
+            # l'IncidentNotifier (abonné au bus critical_events, 2 mails max).
+            await asyncio.gather(
+                websocket_manager.broadcast(alert_data),
+                return_exceptions=True,
+            )
         except Exception as e:
             logger.critical(f"Defaillance de l'orchestrateur d'alertes: {str(e)}")
 

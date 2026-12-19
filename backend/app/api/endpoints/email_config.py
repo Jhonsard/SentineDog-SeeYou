@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.dependencies import get_db, get_current_admin_user
 from app.db.models import User
 from app.services.email_service import email_service
+from app.services.smtp_client import get_smtp_status
 from app.core.config import settings
 
 router = APIRouter(prefix="/email", tags=["Configuration Email"])
@@ -137,11 +138,41 @@ async def get_email_status(
     """
     Retourne le statut actuel du service email.
     """
+    smtp_status = get_smtp_status()
     return {
         "is_configured": email_service.is_configured(),
         "smtp_server": settings.SMTP_SERVER,
         "smtp_port": settings.SMTP_PORT,
         "smtp_username": settings.SMTP_USERNAME,
         "sender_email": settings.SMTP_SENDER_EMAIL,
-        "admin_email": settings.ADMIN_EMAIL
+        "admin_email": settings.ADMIN_EMAIL,
+        "last_error_stage": smtp_status.get("last_error_stage"),
+        "last_error_at": smtp_status.get("last_error_at"),
+        "last_success_at": smtp_status.get("last_success_at"),
     }
+
+
+@router.post("/test-incident", summary="Tester le notifier d'incident critique (IP fictive 203.0.113.10)")
+async def test_incident_notification(
+    current_user: User = Depends(get_current_admin_user),
+) -> dict:
+    """Simule un CriticalEvent (IP de documentation 203.0.113.10), sans créer de règle.
+
+    Chaque appel crée un incident de test distinct (préfixe sujet [TEST]).
+    Retourne le statut d'envoi, l'étape SMTP et l'éventuelle erreur.
+    """
+    from app.services.incident_notifier import incident_notifier
+    try:
+        result = await incident_notifier.send_test_incident()
+        return {
+            "status": result.get("status"),
+            "stage": result.get("stage"),
+            "error": result.get("error"),
+            "incident_id": result.get("incident_id"),
+            "attempts": result.get("attempts"),
+        }
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Échec du test d'incident : {exc.__class__.__name__}",
+        )

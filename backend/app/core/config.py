@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: Optional[str] = Field(default=None)
     SMTP_SENDER_EMAIL: Optional[str] = Field(default=None)
     ADMIN_EMAIL: Optional[str] = Field(default=None)
+    SMTP_TIMEOUT_SECONDS: int = Field(default=15, ge=1, le=120)
+    SMTP_USE_SSL: str = Field(
+        default="auto",
+        description="auto = SSL si port 465, sinon STARTTLS ; true/false pour forcer.",
+    )
 
     # Compte administrateur cree au demarrage : voir INIT_ADMIN_* plus bas.
     # Alias historiques utilisés par le fichier .env des déploiements existants.
@@ -157,6 +162,18 @@ class Settings(BaseSettings):
         default=True,
         description="Ignore tout paquet dont l'IP source a une règle ACTIVE (pas d'alerte, pas de re-déclenchement, pas de mail).",
     )
+
+    # --- Notifications d'incidents (Backend V2) ---
+    EMAIL_NOTIFICATIONS_ENABLED: bool = Field(default=True)
+    EMAIL_REMINDER_DELAY_SECONDS: int = Field(default=300, ge=0)
+    EMAIL_INCIDENT_SILENCE_SECONDS: int = Field(default=1800, ge=0)
+    EMAIL_MAX_RETRIES: int = Field(default=3, ge=1, le=10)
+    EMAIL_RETRY_BACKOFF_SECONDS: int = Field(default=30, ge=0)
+
+    # --- Instrumentation flux (Backend V2) ---
+    FLOW_DEBUG_DUMP_ENABLED: bool = Field(default=False)
+    FLOW_DEBUG_DUMP_MAX: int = Field(default=600, ge=0)
+    FLOW_DEBUG_DUMP_PATH: str = Field(default="backend/logs/flow_dump.jsonl")
 
     RATE_LIMIT_ENABLED: bool = Field(default=True)
     RATE_LIMIT_AUTH_REQUESTS: int = Field(default=5, ge=1, le=100)

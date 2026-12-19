@@ -11,6 +11,7 @@ from typing import Optional
 import logging
 from datetime import datetime
 from app.core.config import settings
+from app.services import smtp_client
 
 logger = logging.getLogger(__name__)
 
@@ -76,23 +77,19 @@ class EmailService:
                 html_part = MIMEText(html_body, 'html')
                 msg.attach(html_part)
             
-            # Connexion SMTP et envoi — gestion dynamique STARTTLS (587) vs SSL (465)
-            context = ssl.create_default_context()
-            if self.smtp_port == 465:
-                with smtplib.SMTP_SSL(self.smtp_server, self.smtp_port, context=context, timeout=10) as server:
-                    server.login(self.smtp_username, self.smtp_password)
-                    server.send_message(msg)
-            else:
-                with smtplib.SMTP(self.smtp_server, self.smtp_port, timeout=10) as server:
-                    server.starttls(context=context)
-                    server.login(self.smtp_username, self.smtp_password)
-                    server.send_message(msg)
-            
-            logger.info(f"Email envoyé avec succès: {subject}")
-            return True
-            
+            # Connexion SMTP et envoi via le client unique diagnosticable.
+            result = smtp_client.send_message(msg, recipient)
+            if result.ok:
+                logger.info(f"Email envoyé avec succès: {subject}")
+                return True
+            logger.error(
+                "Erreur lors de l'envoi de l'email (étape %s, %s)",
+                result.stage, result.error_class,
+            )
+            return False
+
         except Exception as e:
-            logger.error(f"Erreur lors de l'envoi de l'email: {e}")
+            logger.error(f"Erreur lors de l'envoi de l'email: {e.__class__.__name__}")
             return False
 
     def send_password_reset_email(

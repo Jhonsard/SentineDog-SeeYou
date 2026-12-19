@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Optional
-from sqlalchemy import String, Integer, Boolean, DateTime, func, ForeignKey, Text, Float
+from sqlalchemy import String, Integer, Boolean, DateTime, func, ForeignKey, Text, Float, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 class Base(DeclarativeBase):
@@ -67,6 +67,26 @@ class BlockedRule(Base):
     reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     # Phase 6: dry-run indicator
     dry_run: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+class IncidentNotification(Base):
+    """Journal des e-mails d'incidents critiques (max 2 par (incident_id, kind))."""
+    __tablename__ = "incident_notifications"
+    __table_args__ = (
+        UniqueConstraint("incident_id", "kind", name="uq_incident_notification_incident_kind"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    source_ip: Mapped[str] = mapped_column(String(45), index=True, nullable=False)
+    incident_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)  # initial | reminder
+    status: Mapped[str] = mapped_column(String(20), nullable=False)  # sent | failed | skipped
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    rule_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    alert_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    score: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 class AuditLog(Base):
     """Trace persistante des actions de contrôle (journal d'audit).
