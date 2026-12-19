@@ -6,6 +6,7 @@ from app.core.dependencies import get_db, get_current_admin_user
 from app.db.models import User
 from app.services.mitigation_service import (
     mitigation_service,
+    MitigationError,
     SOURCE_AUTO_SCORE,
     SOURCE_AI,
     SOURCE_MANUAL,
@@ -43,7 +44,7 @@ async def request_block(
         rule = await mitigation_service.request_block(
             ip=ip, source=source, reason=reason, score=score, alert_id=alert_id, actor=actor
         )
-    except ValueError as exc:
+    except (ValueError, MitigationError) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     if rule["status"] == "PENDING":
         await websocket_manager.broadcast({
@@ -68,7 +69,7 @@ async def validate_mitigation(
     actor = current_user.username
     try:
         rule = await mitigation_service.validate(rule_id=rule_id, actor=actor)
-    except ValueError as exc:
+    except (ValueError, MitigationError) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     await websocket_manager.broadcast({
         "type": "mitigation_updated",
@@ -86,7 +87,7 @@ async def cancel_mitigation(
     actor = current_user.username
     try:
         rule = await mitigation_service.cancel(rule_id=rule_id, actor=actor)
-    except ValueError as exc:
+    except (ValueError, MitigationError) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     await websocket_manager.broadcast({
         "type": "mitigation_updated",
@@ -121,24 +122,14 @@ async def confirm_review(
 ) -> Dict[str, Any]:
     """Confirmer une règle qui était en A_REVOIR : elle devient CONFIRME et reste ACTIVE."""
     try:
-        rule = await mitigation_service.validate(rule_id=rule_id, actor=current_user.username)
-        # Mettre à jour le review_status à CONFIRME
-        with mitigation_service._lock:
-            for r in mitigation_service._rules.values():
-                if r.id == rule_id:
-                    r.review_status = STATUS_CONFIRMED
-                    r.reviewed_by = current_user.username
-                    r.reviewed_at = datetime.now(timezone.utc)
-                    mitigation_service.db_session_factory().add(r)
-                    mitigation_service.db_session_factory().commit()
-                    break
+        rule = await mitigation_service.confirm_review(rule_id=rule_id, actor=current_user.username)
         await websocket_manager.broadcast({
             "type": "mitigation_updated",
-            "rule": mitigation_service._rule_dict(r),
+            "rule": rule,
             "actor": current_user.username,
         })
         return rule
-    except ValueError as exc:
+    except (ValueError, MitigationError) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
@@ -149,23 +140,13 @@ async def deblock_review(
 ) -> Dict[str, Any]:
     """Débloquer une règle A_REVOIR : elle passe en DEBLOQUE et le blocage iptables est levé."""
     try:
-        # Débloquer via mitigation_service
+        # cancel() lève le blocage iptables et passe review_status A_REVOIR -> DEBLOQUE.
         rule = await mitigation_service.cancel(rule_id=rule_id, actor=current_user.username)
-        # Mettre à jour le review_status à DEBLOQUE
-        with mitigation_service._lock:
-            for r in mitigation_service._rules.values():
-                if r.id == rule_id:
-                    r.review_status = STATUS_DEBLOQUE
-                    r.reviewed_by = current_user.username
-                    r.reviewed_at = datetime.now(timezone.utc)
-                    mitigation_service.db_session_factory().add(r)
-                    mitigation_service.db_session_factory().commit()
-                    break
         await websocket_manager.broadcast({
             "type": "mitigation_updated",
-            "rule": mitigation_service._rule_dict(r),
+            "rule": rule,
             "actor": current_user.username,
         })
         return rule
-    except ValueError as exc:
+    except (ValueError, MitigationError) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))

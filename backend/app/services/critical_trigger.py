@@ -23,6 +23,7 @@ from app.core.config import settings
 from app.engine.firewall import firewall_manager
 from app.services.mitigation_service import mitigation_service, SOURCE_AUTO_SCORE
 from app.core.engine_state import engine_state, EngineMode
+from app.core.thread_pools import get_firewall_threadpool
 
 logger = logging.getLogger("ids_ips.critical_trigger")
 
@@ -40,6 +41,7 @@ class CriticalEvent:
     rule_id: Optional[int]
     rule_status: str  # "ACTIVE" | "PENDING"
     alert_id: Optional[int]
+    outcome: str = "unknown"  # blocked_new|promoted_pending|reapplied_missing|already_active|pending_manual_mode|protected_refused|failed
     ts: float = field(default_factory=time.time)
 
 
@@ -369,23 +371,41 @@ class CriticalTrigger:
         rule_status = "NONE"
         alert_id = None
         score = 100  # Score max pour seuil critique
+        outcome = "failed"
 
         try:
-            # Vérifier si déjà une règle existe
+            # Vérifier si une règle existe déjà pour cette IP
             existing_rule = await mitigation_service.find_rule(ip=src_ip)
 
             if existing_rule and existing_rule.status == "PENDING":
-                # Promouvoir en ACTIVE
-                promoted = await mitigation_service.promote_pending_to_active(
-                    existing_rule.id, actor="critical_trigger"
+                rule_id = existing_rule.id
+                rule_status = existing_rule.status
+                if engine_state.is_manual:
+                    outcome = "pending_manual_mode"
+                else:
+                    # Promouvoir en ACTIVE
+                    promoted = await mitigation_service.promote_pending_to_active(
+                        existing_rule.id, actor="critical_trigger"
+                    )
+                    rule_id = promoted["id"]
+                    rule_status = promoted["status"]
+                    outcome = "promoted_pending"
+            elif existing_rule and existing_rule.status == "ACTIVE":
+                rule_id = existing_rule.id
+                rule_status = existing_rule.status
+                # Vérifier la présence réelle dans iptables et réappliquer si absente
+                loop = asyncio.get_running_loop()
+                exists_in_fw = await loop.run_in_executor(
+                    get_firewall_threadpool(), firewall_manager.rule_exists, src_ip
                 )
-                rule_id = promoted["id"]
-                rule_status = promoted["status"]
+                if exists_in_fw:
+                    outcome = "already_active"
+                else:
+                    applied = await mitigation_service._apply_firewall(existing_rule, active=True)
+                    outcome = "reapplied_missing" if applied else "failed"
             else:
-                # Créer nouvelle règle
-                # En mode manuel, force_pending=True
+                # Créer nouvelle règle (en mode manuel, force_pending=True)
                 force_pending = engine_state.is_manual
-
                 rule = await mitigation_service.request_block(
                     ip=src_ip,
                     source=SOURCE_AUTO_SCORE,
@@ -397,17 +417,51 @@ class CriticalTrigger:
                 rule_id = rule["id"]
                 rule_status = rule["status"]
 
-                # Si PENDING en mode assisted et que c'est un déclencheur critique, promouvoir
                 if rule_status == "PENDING" and not engine_state.is_manual:
                     promoted = await mitigation_service.promote_pending_to_active(
                         rule_id, actor="critical_trigger"
                     )
                     rule_id = promoted["id"]
                     rule_status = promoted["status"]
+                outcome = "pending_manual_mode" if rule_status == "PENDING" else "blocked_new"
 
         except Exception as e:
+            outcome = "protected_refused" if firewall_manager.is_protected(src_ip) else "failed"
             logger.error(f"Erreur mitigation pour {src_ip}: {e}")
             # L'événement est émis quand même pour notification
+
+        logger.info(
+            "critical_trigger_outcome ip=%s outcome=%s rule_id=%s rule_status=%s",
+            src_ip, outcome, rule_id, rule_status,
+        )
+
+        # Alerte 'seuil_critique' en base (sans e-mail direct : le notifier
+        # d'incidents est abonné au bus critical_events).
+        try:
+            from app.services.alert_manager import alert_manager
+            alert_data = {
+                "source_ip": src_ip,
+                "destination_ip": features.get("destination_ip") or "unknown",
+                "source_port": features.get("source_port"),
+                "destination_port": features.get("destination_port"),
+                "protocol": features.get("protocol") or "UNKNOWN",
+                "alert_type": "seuil_critique",
+                "description": (
+                    f"Seuil critique franchi: {triggered_signal}={triggered_value}/"
+                    f"{self.window_seconds}s (outcome={outcome})"
+                ),
+                "severity": "tres_critique",
+                "is_blocked": rule_status == "ACTIVE",
+                "is_manual_block": False,
+                "validated_by_admin": False,
+                "event_count": max(1, int(event_count or 1)),
+                "risk_score": score,
+                "decision": "auto" if rule_status == "ACTIVE" else "pending",
+            }
+            await alert_manager.process_new_alert(alert_data)
+            alert_id = alert_data.get("id")
+        except Exception as exc:
+            logger.error("CriticalTrigger: création alerte seuil_critique impossible: %s", exc)
 
         # Créer l'événement
         event = CriticalEvent(
@@ -421,6 +475,7 @@ class CriticalTrigger:
             rule_id=rule_id,
             rule_status=rule_status,
             alert_id=alert_id,
+            outcome=outcome,
             ts=timestamp,
         )
 
@@ -432,3 +487,5 @@ class CriticalTrigger:
 
 # Instance singleton
 critical_trigger = CriticalTrigger()
+# Alias public du bus d'événements critiques
+critical_events = critical_trigger.events

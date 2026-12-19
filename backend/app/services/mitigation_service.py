@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.core.engine_state import engine_state
 from app.engine.firewall import firewall_manager, ProtectedIPError
 from app.core.dependencies import SessionLocal
+from app.core.thread_pools import get_firewall_threadpool
 from app.db.models import BlockedRule, Alert
 from app.services.alert_manager import alert_manager
 
@@ -58,6 +59,9 @@ class MitigationService:
         self._lock = asyncio.Lock()
         self._ip_locks: Dict[str, asyncio.Lock] = {}
         self._rules: Dict[str, BlockedRule] = {}  # ip_address -> règle en mémoire
+        # IP ayant une règle ACTIVE (accès O(1) pour le silence des IP bloquées).
+        # Une IP protégée n'entre jamais dans cet ensemble.
+        self._active_blocked_ips: set = set()
         self._audit_log: List[dict] = []
         # Phase 4 : initialization des règles auto avec review_status A_REVOIR
         # (lazy loading depuis DB se fait dans _load_from_db)
@@ -71,6 +75,20 @@ class MitigationService:
                 lock = asyncio.Lock()
                 self._ip_locks[ip] = lock
             return lock
+
+    def is_ip_blocked(self, ip: str) -> bool:
+        """Vrai si l'IP possède une règle ACTIVE (accès O(1), sans await)."""
+        return ip in self._active_blocked_ips
+
+    def get_active_blocked_ips(self) -> set:
+        """Copie de l'ensemble des IP bloquées ACTIVE."""
+        return set(self._active_blocked_ips)
+
+    def _sync_active_set_entry(self, ip: str, status: str) -> None:
+        if status == STATUS_ACTIVE and not self.fw.is_protected(ip):
+            self._active_blocked_ips.add(ip)
+        else:
+            self._active_blocked_ips.discard(ip)
 
     async def _audit(self, actor: str, action: str, ip: str, reason: str, detail: dict = None) -> None:
         entry = {
@@ -113,6 +131,10 @@ class MitigationService:
             rules = {}
         async with self._lock:
             self._rules = rules
+            self._active_blocked_ips = {
+                r.ip_address for r in rules.values()
+                if r.status == STATUS_ACTIVE and not self.fw.is_protected(r.ip_address)
+            }
 
     async def _save_rule(self, rule: BlockedRule) -> BlockedRule:
         def _write():
@@ -124,6 +146,7 @@ class MitigationService:
         rule = await asyncio.to_thread(_write)
         async with self._lock:
             self._rules[rule.ip_address] = rule
+            self._sync_active_set_entry(rule.ip_address, rule.status)
         return rule
 
     async def _update_rule_status(self, rule: BlockedRule, status: str, actor: Optional[str] = None,
@@ -145,6 +168,7 @@ class MitigationService:
         rule = await asyncio.to_thread(_write)
         async with self._lock:
             self._rules[rule.ip_address] = rule
+            self._sync_active_set_entry(rule.ip_address, rule.status)
         return rule
 
     async def _apply_firewall(self, rule: BlockedRule, active: bool) -> bool:
@@ -161,38 +185,82 @@ class MitigationService:
         """
         Au démarrage : resynchronise les règles ACTIVE de la base avec iptables.
         Réapplique celles qui manquent. En dry-run, journalise seulement.
+
+        FirewallManager.rule_exists est SYNCHRONE : appel dans le pool
+        ids-firewall (pas de await direct). Une règle absente lors du contrôle
+        -C n'est pas une erreur (log DEBUG côté firewall).
         """
-        with self.db_session_factory() as db:
-            active_rules = db.query(BlockedRule).filter(BlockedRule.status == STATUS_ACTIVE).all()
+        def _read():
+            with self.db_session_factory() as db:
+                return db.query(BlockedRule).filter(BlockedRule.status == STATUS_ACTIVE).all()
+
+        try:
+            active_rules = await asyncio.to_thread(_read)
+        except Exception as exc:
+            logger.warning("Resync : lecture des règles ACTIVE impossible: %s", exc)
+            return
+
+        # Recharge l'ensemble en mémoire des IP bloquées (hors IP protégées).
+        async with self._lock:
+            self._active_blocked_ips = {
+                r.ip_address for r in active_rules
+                if not self.fw.is_protected(r.ip_address)
+            }
 
         if not active_rules:
             return
 
         logger.info("Resynchronisation de %d règle(s) ACTIVE depuis la base...", len(active_rules))
+        loop = asyncio.get_running_loop()
+        firewall_pool = get_firewall_threadpool()
 
         for rule in active_rules:
             ip = rule.ip_address
-            async with await self._ip_lock(ip):
-                # Vérifier si la règle existe déjà en pare-feu
-                exists_in_fw = await self.fw.rule_exists(ip)
+            if self.fw.is_protected(ip):
+                logger.warning("Resync : IP protégée %s ignorée (jamais réappliquée)", ip)
+                continue
+            try:
+                async with await self._ip_lock(ip):
+                    # rule_exists est synchrone -> pool dédié, sans await.
+                    exists_in_fw = await loop.run_in_executor(firewall_pool, self.fw.rule_exists, ip)
 
-                if not exists_in_fw:
-                    if self.fw.dry_run:
-                        logger.info("[DRY-RUN] Resync : règle ACTIVE pour %s serait réappliquée (absente du pare-feu)", ip)
-                        self.fw.blocked_ips[ip] = {
-                            "blocked_at": time.time(),
-                            "reason": rule.reason or "Resync",
-                            "dry_run": True,
-                            "chain": self.fw.chain,
-                        }
+                    if not exists_in_fw:
+                        logger.debug("Resync : règle ACTIVE absente du pare-feu pour %s", ip)
+                        if self.fw.dry_run:
+                            logger.info("[DRY-RUN] Resync : règle ACTIVE pour %s serait réappliquée (absente du pare-feu)", ip)
+                            self.fw.blocked_ips[ip] = {
+                                "blocked_at": time.time(),
+                                "reason": rule.reason or "Resync",
+                                "dry_run": True,
+                                "chain": self.fw.chain,
+                            }
+                        else:
+                            logger.warning("Resync : réapplication de la règle ACTIVE pour %s (absente du pare-feu)", ip)
+                            success = await self.fw.block_ip(ip, reason=rule.reason or "Resync")
+                            if not success:
+                                logger.warning("Resync : impossible de réappliquer la règle pour %s", ip)
+                                await self._audit("system", "resync_failed", ip, "Réapplication échouée", {"rule_id": rule.id})
                     else:
-                        logger.warning("Resync : réapplication de la règle ACTIVE pour %s (absente du pare-feu)", ip)
-                        success = await self.fw.block_ip(ip, reason=rule.reason or "Resync")
-                        if not success:
-                            logger.error("Resync ÉCHEC : impossible de réappliquer la règle pour %s", ip)
-                            self._audit("system", "resync_failed", ip, "Réapplication échouée", {"rule_id": rule.id})
-                else:
-                    logger.debug("Resync : règle pour %s déjà présente dans le pare-feu", ip)
+                        logger.debug("Resync : règle pour %s déjà présente dans le pare-feu", ip)
+            except Exception as exc:
+                logger.warning("Resync : échec pour %s sans interrompre les autres règles: %s", ip, exc)
+
+    async def confirm_review(self, rule_id: int, actor: str) -> dict:
+        """Confirme une règle ACTIVE en attente de revue (A_REVOIR -> CONFIRMED)."""
+        async with self._lock:
+            rule = self._get_rule_by_id(rule_id)
+        if rule is None:
+            raise MitigationError(f"Règle introuvable: {rule_id}")
+        if rule.status != STATUS_ACTIVE:
+            raise MitigationError(f"Règle {rule_id} n'est pas ACTIVE (status={rule.status})")
+        rule = await self._update_rule_status(
+            rule, STATUS_ACTIVE, validated_by=actor, review_status=STATUS_CONFIRMED
+        )
+        await self._audit(
+            actor, "confirm_review", rule.ip_address, f"confirmation de la règle {rule_id}",
+            {"rule_id": rule_id, "status": STATUS_ACTIVE, "review_status": STATUS_CONFIRMED},
+        )
+        return self._rule_dict(rule)
 
     # ------------------------------------------------------------------ API publique
 

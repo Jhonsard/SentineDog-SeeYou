@@ -81,9 +81,18 @@ class FirewallManager:
                 continue
         return False
 
-    def _execute_system_command(self, cmd: List[str], timeout: Optional[int] = None) -> bool:
+    def _execute_system_command(
+        self,
+        cmd: List[str],
+        timeout: Optional[int] = None,
+        log_failure_at_debug: bool = False,
+    ) -> bool:
         """
         Exécute une commande système avec timeout explicite et anti-injection.
+
+        log_failure_at_debug : un retour non nul est attendu pour un contrôle
+        négatif (ex: iptables -C signalant qu'une règle est absente) : on le
+        journalise en DEBUG au lieu de ERROR.
         """
         timeout = timeout or settings.IPTABLES_TIMEOUT_SECONDS
         try:
@@ -96,7 +105,10 @@ class FirewallManager:
             )
             if result.returncode == 0:
                 return True
-            logger.error(f"Erreur d'exécution de la règle pare-feu: {result.stderr.strip()}")
+            if log_failure_at_debug:
+                logger.debug("Règle pare-feu absente (contrôle négatif): %s", result.stderr.strip())
+            else:
+                logger.error(f"Erreur d'exécution de la règle pare-feu: {result.stderr.strip()}")
             return False
         except subprocess.TimeoutExpired:
             logger.error(f"Timeout lors de l'exécution de la commande pare-feu: {' '.join(cmd)}")
@@ -118,7 +130,7 @@ class FirewallManager:
         Utilise iptables -C pour une vérification non-destructive.
         """
         check_cmd = ["sudo", "iptables", "-C", self.chain, "-s", ip_address, "-j", "DROP"]
-        return self._execute_system_command(check_cmd)
+        return self._execute_system_command(check_cmd, log_failure_at_debug=True)
 
     async def _notify_block_failure(self, ip_address: str, reason: str, attempt: int) -> None:
         """
@@ -205,16 +217,46 @@ class FirewallManager:
     async def unblock_ip(self, ip_address: str, admin_username: str) -> bool:
         """
         Révoque la règle iptables DROP correspondante pour restaurer l'accès à une IP.
+
+        Déblocage idempotent : si la règle est déjà absente d'iptables (ou de
+        blocked_ips), c'est un succès. Seules les vraies erreurs (iptables
+        indisponible, timeout, échec de suppression alors que la règle existe)
+        retournent False.
         """
-        if ip_address not in self.blocked_ips:
+        # Contrôle -C (synchrone) hors de la boucle. Règle absente = succès.
+        try:
+            exists_in_fw = await asyncio.to_thread(self.rule_exists, ip_address)
+        except Exception as exc:
+            logger.error("Déblocage %s : contrôle iptables impossible: %s", ip_address, exc)
             return False
+
+        if not exists_in_fw:
+            self.blocked_ips.pop(ip_address, None)
+            logger.info(
+                "POLITIQUES PARE-FEU : règle DROP déjà absente pour %s (déblocage idempotent, opérateur %s).",
+                ip_address, admin_username,
+            )
+            return True
 
         cmd = ["sudo", "iptables", "-D", "INPUT", "-s", ip_address, "-j", "DROP"]
 
         success = await asyncio.to_thread(self._execute_system_command, cmd, timeout=settings.IPTABLES_TIMEOUT_SECONDS)
         if success:
-            del self.blocked_ips[ip_address]
+            self.blocked_ips.pop(ip_address, None)
             logger.info(f"POLITIQUES PARE-FEU MUTÉES : Isolation levée pour {ip_address} par l'opérateur {admin_username}.")
+            return True
+
+        # Course possible : la règle a disparu entre-temps ("Bad rule").
+        try:
+            still_exists = await asyncio.to_thread(self.rule_exists, ip_address)
+        except Exception:
+            still_exists = True
+        if not still_exists:
+            self.blocked_ips.pop(ip_address, None)
+            logger.info(
+                "POLITIQUES PARE-FEU : règle DROP déjà absente pour %s après -D (déblocage idempotent).",
+                ip_address,
+            )
             return True
         return False
 

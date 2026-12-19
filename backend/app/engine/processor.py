@@ -24,6 +24,7 @@ from app.services.tls_signal import ja3_signal_from_packet
 from app.services.flow_aggregator import flow_aggregator
 from app.services.risk_signals import classifier_signal
 from app.services.critical_trigger import critical_trigger
+from app.services.mitigation_service import mitigation_service
 
 from app.ml.tree_runtime import tree_runtime
 
@@ -714,24 +715,34 @@ class PacketProcessor:
             try:
                 features = self._extract_features(packet)
                 if features:
-                    self._inspect_heuristics(features)
-                    self._detect_port_scan(features)
-                    self._detect_syn_flood(features)
-                    self._feed_flow(features)
-                    await self._evaluate_packet_risk(features, packet)
-                    # Chantier D : déclencheur critique
-                    await critical_trigger.process_packet(features)
-                    try:
-                        fw_packet_info = {
-                            "src_ip": features["source_ip"],
-                            "dst_ip": features["destination_ip"],
-                            "protocol": features["protocol"],
-                            "dst_port": features["destination_port"],
-                            "flags": features["flags_int"],
-                        }
-                        await firewall_manager.apply_advanced_firewall_rules(fw_packet_info)
-                    except Exception as e:
-                        logger.error(f"Erreur FirewallManager pendant traitement paquet: {str(e)}")
+                    src_ip = features.get("source_ip")
+                    if (
+                        src_ip
+                        and getattr(settings, "BLOCKED_IP_SILENCE_ENABLED", True)
+                        and mitigation_service.is_ip_blocked(src_ip)
+                    ):
+                        # IP déjà bloquée ACTIVE : silence total (paquet consommé,
+                        # aucune alerte, aucun re-déclenchement, aucun mail).
+                        pass
+                    else:
+                        self._inspect_heuristics(features)
+                        self._detect_port_scan(features)
+                        self._detect_syn_flood(features)
+                        self._feed_flow(features)
+                        await self._evaluate_packet_risk(features, packet)
+                        # Chantier D : déclencheur critique
+                        await critical_trigger.process_packet(features)
+                        try:
+                            fw_packet_info = {
+                                "src_ip": features["source_ip"],
+                                "dst_ip": features["destination_ip"],
+                                "protocol": features["protocol"],
+                                "dst_port": features["destination_port"],
+                                "flags": features["flags_int"],
+                            }
+                            await firewall_manager.apply_advanced_firewall_rules(fw_packet_info)
+                        except Exception as e:
+                            logger.error(f"Erreur FirewallManager pendant traitement paquet: {str(e)}")
                 self._consecutive_errors = 0
             except Exception as e:
                 self._consecutive_errors += 1

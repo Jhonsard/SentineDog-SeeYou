@@ -152,6 +152,12 @@ class Settings(BaseSettings):
         description="Fenêtre de coalescence en secondes pour regrouper les alertes identiques (même IP, attack_id, destination). 0 = désactivé (comportement actuel).",
     )
 
+    # --- Silence des IP déjà bloquées (Backend V2) ---
+    BLOCKED_IP_SILENCE_ENABLED: bool = Field(
+        default=True,
+        description="Ignore tout paquet dont l'IP source a une règle ACTIVE (pas d'alerte, pas de re-déclenchement, pas de mail).",
+    )
+
     RATE_LIMIT_ENABLED: bool = Field(default=True)
     RATE_LIMIT_AUTH_REQUESTS: int = Field(default=5, ge=1, le=100)
     RATE_LIMIT_AUTH_WINDOW_SECONDS: int = Field(default=60, ge=10, le=3600)
