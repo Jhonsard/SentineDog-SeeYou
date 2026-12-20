@@ -13,6 +13,7 @@ from slowapi.errors import RateLimitExceeded
 
 # Importations des composants d'infrastructure centralisés (Strictement conformes à votre version d'origine)
 from app.core.config import settings
+from app.core.network_iface import validate_iface
 from app.db.models import Base, User
 from app.core.dependencies import get_db, SessionLocal, engine
 from app.engine.sniffer import NetworkSniffer
@@ -275,6 +276,20 @@ async def app_lifespan(app: FastAPI):
 
     # 3 ter. Identité du site centralisée + rattachement des comptes existants.
     _ensure_site()
+
+    # 3 quater. Restauration de l'interface réseau persistante.
+    try:
+        from app.db.models import Site
+        _db = SessionLocal()
+        try:
+            _site = _db.query(Site).order_by(Site.id.asc()).first()
+            if _site is not None and _site.network_interface and validate_iface(_site.network_interface):
+                settings.NETWORK_INTERFACE = _site.network_interface
+                logger.info("Interface réseau restaurée depuis la base : %s", settings.NETWORK_INTERFACE)
+        finally:
+            _db.close()
+    except Exception as exc:
+        logger.warning("Restauration de l'interface réseau impossible : %s", exc)
 
     # 3 bis. Les anciens comptes non-admin (role='user') deviennent analystes.
     try:
