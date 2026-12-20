@@ -13,6 +13,19 @@ export const API_VERSION = "v1";
 
 export const API_ENDPOINTS = {
   BASE: `${API_BASE_URL}/api/${API_VERSION}`,
+  SITE: {
+    PUBLIC: `${API_BASE_URL}/api/${API_VERSION}/site/public`,
+    INFO: `${API_BASE_URL}/api/${API_VERSION}/site`,
+  },
+  ADMINS: {
+    LIST: `${API_BASE_URL}/api/${API_VERSION}/admins`,
+    DETAIL: (adminId: number) =>
+      `${API_BASE_URL}/api/${API_VERSION}/admins/${adminId}`,
+    ACTIVE: (adminId: number) =>
+      `${API_BASE_URL}/api/${API_VERSION}/admins/${adminId}/active`,
+    RESET_PASSWORD: (adminId: number) =>
+      `${API_BASE_URL}/api/${API_VERSION}/admins/${adminId}/reset-password`,
+  },
   AUTH: {
     TOKEN: `${API_BASE_URL}/api/${API_VERSION}/auth/token`,
     REGISTER: `${API_BASE_URL}/api/${API_VERSION}/auth/register`,
@@ -58,6 +71,7 @@ export const API_ENDPOINTS = {
     SEARCH: `${API_BASE_URL}/api/${API_VERSION}/alerts/search`,
     GROUPED: `${API_BASE_URL}/api/${API_VERSION}/alerts/grouped`,
     BANNED_HOSTS: `${API_BASE_URL}/api/${API_VERSION}/alerts/banned-hosts`,
+    DAILY_STATS: `${API_BASE_URL}/api/${API_VERSION}/alerts/daily-stats`,
     VALIDATE_BLOCK: (alertId: number) =>
       `${API_BASE_URL}/api/${API_VERSION}/alerts/${alertId}/validate-block`,
     UNBAN: (alertId: number) =>

@@ -26,6 +26,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { useLogsDisplay } from "@/hooks/useLogsDisplay";
+import { useSite } from "@/contexts/SiteContext";
 import { useExpandableLogs } from "@/hooks/useExpandableLogs";
 import { normalizeSeverity, severityLabel, severityRowClass } from "@/lib/logs";
 import { cn } from "@/lib/utils";
@@ -98,6 +99,7 @@ function AlertFeedComponent({
       });
   }, [alerts, wiresharkFilter, selectedSeverity, selectedProtocol, sortByDate]);
 
+  const { siteName } = useSite();
   const { mode, setMode } = useLogsDisplay();
   const { isOpen, toggle, close } = useExpandableLogs(
     filteredAlerts.map((alert) => String(alert.id)),
@@ -110,7 +112,7 @@ function AlertFeedComponent({
         <div>
           <CardTitle className="text-xs font-mono tracking-wider text-foreground uppercase font-bold flex items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-foreground animate-pulse motion-reduce:animate-none" />
-            Console d'Interception d'Anomalies (Flux Direct ULPGL)
+            Console d'Interception d'Anomalies (Flux Direct {siteName})
           </CardTitle>
           <CardDescription className="text-muted-foreground font-mono text-[11px] mt-1">
             Analyse comportementale et filtrage de paquets en temps réel.

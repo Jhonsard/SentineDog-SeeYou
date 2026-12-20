@@ -7,6 +7,7 @@ import { ResetPasswordForm } from "@/components/auth/reset-password-form";
 import { AccessRequestForm } from "@/components/auth/access-request-form";
 import { InitAdminForm } from "@/components/auth/init-admin-form";
 import { API_ENDPOINTS } from "@/config";
+import { useSite } from "@/contexts/SiteContext";
 
 type AuthMode = "login" | "forgot" | "request";
 
@@ -16,6 +17,7 @@ type AuthMode = "login" | "forgot" | "request";
  * Si aucun administrateur n'existe, la page d'initialisation s'affiche.
  */
 export default function AuthPage() {
+  const { siteName } = useSite();
   const [space, setSpace] = useState<AuthSpace>("admin");
   const [mode, setMode] = useState<AuthMode>("login");
   const [needsInit, setNeedsInit] = useState<boolean | null>(null);
@@ -68,7 +70,7 @@ export default function AuthPage() {
                     SeeYou
                   </p>
                   <p className="text-[11px] text-muted-foreground">
-                    Console de sécurité · ULPGL Goma
+                    Console de sécurité · {siteName}
                   </p>
                 </div>
               </div>

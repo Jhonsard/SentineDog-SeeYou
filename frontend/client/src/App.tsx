@@ -6,6 +6,7 @@ import { Route, Switch, Redirect } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { SiteProvider } from "./contexts/SiteContext";
 import { AIProvider } from "./contexts/AIContext";
 import { SidebarLayout } from "./components/SidebarLayout";
 
@@ -66,12 +67,14 @@ function App() {
     <ErrorBoundary>
       <ThemeProvider>
         <AuthProvider>
-          <AIProvider>
-            <TooltipProvider>
-              <Toaster />
-              <Router />
-            </TooltipProvider>
-          </AIProvider>
+          <SiteProvider>
+            <AIProvider>
+              <TooltipProvider>
+                <Toaster />
+                <Router />
+              </TooltipProvider>
+            </AIProvider>
+          </SiteProvider>
         </AuthProvider>
       </ThemeProvider>
     </ErrorBoundary>

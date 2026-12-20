@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { LogOut } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { useSite } from "@/contexts/SiteContext";
 import {
   Sidebar,
   SidebarContent,
@@ -50,6 +51,7 @@ interface AppSidebarProps {
 export function AppSidebar({ activeKey, onSelect }: AppSidebarProps) {
   const { setOpenMobile } = useSidebar();
   const { logout, role } = useAuth();
+  const { siteName, isPrimaryAdmin } = useSite();
   const isAdmin = role === "admin";
   const navGroups = NAV_GROUPS.map((group) =>
     group.title === "Administration" && isAdmin
@@ -58,6 +60,9 @@ export function AppSidebar({ activeKey, onSelect }: AppSidebarProps) {
           items: [
             ...group.items,
             { key: "analysts", label: "Gestion des analystes" },
+            ...(isPrimaryAdmin
+              ? [{ key: "admins", label: "Administrateurs délégués" }]
+              : []),
           ],
         }
       : { title: group.title, items: [...group.items] },
@@ -164,7 +169,7 @@ export function AppSidebar({ activeKey, onSelect }: AppSidebarProps) {
               <div className="flex flex-col gap-0.5 leading-none">
                 <span className="font-medium">Admin SOC</span>
                 <span className="text-xs text-sidebar-foreground/70">
-                  ULPGL Goma
+                  {siteName}
                 </span>
               </div>
             </SidebarMenuButton>

@@ -20,8 +20,10 @@ import AssetsHub from "../pages/AssetsHub";
 import Settings from "../pages/Settings";
 import UserProfile from "../pages/UserProfile";
 import AnalystsManagement from "../pages/AnalystsManagement";
+import Administrators from "../pages/Administrators";
 import Account from "../pages/Account";
 import { useAuth } from "../contexts/AuthContext";
+import { useSite } from "../contexts/SiteContext";
 import { useAI } from "../contexts/AIContext";
 import { ThemeToggle } from "./ThemeToggle";
 import { AppSidebar } from "./app-sidebar";
@@ -54,6 +56,7 @@ type Tab =
   | "settings"
   | "profile"
   | "analysts"
+  | "admins"
   | "account"
   | "nodes";
 
@@ -70,6 +73,7 @@ const PAGE_TITLES: Record<Tab, string> = {
   settings: "Paramètres",
   profile: "Profil",
   analysts: "Gestion des analystes",
+  admins: "Administrateurs délégués",
   account: "Mon compte",
   nodes: "Nœuds",
 };
@@ -115,6 +119,7 @@ interface SidebarLayoutProps {
 
 export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
   const { token, logout, role, mustChangePassword } = useAuth();
+  const { siteName, isPrimaryAdmin } = useSite();
   const isAdmin = role === "admin";
   const { fetchStatus: loadAiStatus } = useAI();
   const tokenRef = useRef(token);
@@ -687,7 +692,7 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
                 </BreadcrumbList>
               </Breadcrumb>
               <p className="mt-0.5 hidden truncate text-[11px] text-muted-foreground sm:block">
-                Centre des opérations de sécurité · ULPGL Goma
+                Centre des opérations de sécurité · {siteName}
               </p>
             </div>
           </div>
@@ -741,6 +746,14 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
               ) : (
                 <div className="p-6 text-xs text-muted-foreground">
                   Accès réservé à l'administrateur.
+                </div>
+              )
+            ) : currentTab === "admins" ? (
+              isAdmin && isPrimaryAdmin ? (
+                <Administrators />
+              ) : (
+                <div className="p-6 text-xs text-muted-foreground">
+                  Accès réservé à l'administrateur principal du site.
                 </div>
               )
             ) : currentTab === "account" ? (
@@ -874,10 +887,11 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
                 <input
                   type="text"
                   value={profileForm.site}
+                  readOnly={!isPrimaryAdmin}
                   onChange={(event) =>
                     setProfileForm((prev) => ({ ...prev, site: event.target.value }))
                   }
-                  className="rounded-sm border border-input bg-background px-2 py-1.5 text-xs font-normal tracking-normal text-foreground"
+                  className="rounded-sm border border-input bg-background px-2 py-1.5 text-xs font-normal tracking-normal text-foreground read-only:opacity-70"
                 />
               </label>
               <div className="flex justify-end">
@@ -906,7 +920,7 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
             <p className="text-xs text-secondary-foreground mb-4 leading-relaxed">
               Vous allez injecter une règle restrictive définitive de type{" "}
               <span className="text-foreground font-bold underline">DROP</span>{" "}
-              dans la configuration réseau de l'ULPGL pour bloquer l'hôte
+              dans la configuration réseau du site {siteName} pour bloquer l'hôte
               suivant :
             </p>
             <div className="bg-background p-3 border border-border rounded-md text-xs font-bold text-foreground mb-4">
