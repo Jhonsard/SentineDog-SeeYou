@@ -67,7 +67,13 @@ async def get_current_user(
     user = db.query(User).filter(User.username == token_data.username).first()
     if user is None:
         raise credentials_exception
-        
+
+    # Révocation des sessions : un jeton émis avant un changement de
+    # mot de passe / une désactivation / une révocation est refusé.
+    stored_version = int(getattr(user, "token_version", 0) or 0)
+    if int(token_data.token_version or 0) != stored_version:
+        raise credentials_exception
+
     return user
 
 async def get_current_active_user(

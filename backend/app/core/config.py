@@ -363,6 +363,15 @@ class Settings(BaseSettings):
             )
         return self
 
+    # --- Authentification, analystes, sécurité des comptes ---
+    # Secret optionnel protégeant la page d'initialisation du premier administrateur.
+    # Vide : l'initialisation n'est alors autorisée que depuis localhost.
+    INSTALL_SECRET: Optional[str] = Field(default=None)
+    AUTH_MAX_FAILED_ATTEMPTS: int = Field(default=5, ge=1, le=20)
+    AUTH_LOCKOUT_MINUTES: int = Field(default=15, ge=1, le=1440)
+    TEMP_PASSWORD_VALIDITY_HOURS: int = Field(default=72, ge=1, le=720)
+    PASSWORD_MIN_LENGTH: int = Field(default=10, ge=8, le=128)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

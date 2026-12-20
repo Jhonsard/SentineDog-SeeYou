@@ -2,7 +2,8 @@ from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 
-from app.core.dependencies import get_db, get_current_admin_user
+from app.core.dependencies import get_db
+from app.core.permissions import require_permission
 from app.db.models import User
 from app.services.mitigation_service import (
     mitigation_service,
@@ -25,7 +26,7 @@ router = APIRouter(prefix="/mitigations", tags=["Mitigations"])
 @router.get("", summary="Lister les règles de mitigation (filtre optionnel ?status=pending)")
 async def list_mitigations(
     status: Optional[str] = Query(None, description="Filtrer par statut (PENDING, ACTIVE, CANCELLED, EXPIRED)"),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_permission("blocks.manage")),
 ) -> List[Dict[str, Any]]:
     return await mitigation_service.list_rules(status=status)
 
@@ -37,7 +38,7 @@ async def request_block(
     reason: str,
     score: Optional[int] = None,
     alert_id: Optional[int] = None,
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_permission("blocks.manage")),
 ) -> Dict[str, Any]:
     actor = current_user.username
     try:
@@ -64,7 +65,7 @@ async def request_block(
 @router.post("/{rule_id}/validate", summary="Valider une règle PENDING (passe en ACTIVE)")
 async def validate_mitigation(
     rule_id: int,
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_permission("blocks.manage")),
 ) -> Dict[str, Any]:
     actor = current_user.username
     try:
@@ -82,7 +83,7 @@ async def validate_mitigation(
 @router.post("/{rule_id}/cancel", summary="Annuler une règle (passe en CANCELLED et lève le blocage)")
 async def cancel_mitigation(
     rule_id: int,
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_permission("blocks.manage")),
 ) -> Dict[str, Any]:
     actor = current_user.username
     try:
@@ -99,14 +100,14 @@ async def cancel_mitigation(
 
 @router.get("/status", summary="État du moteur (EngineState)")
 async def mitigation_status(
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_permission("blocks.manage")),
 ) -> Dict[str, Any]:
     return engine_state.snapshot()
 
 
 @router.get("/review/pending", summary="Lister les règles en attente de revue (A_REVOIR)")
 async def list_review_pending(
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_permission("blocks.manage")),
 ) -> List[Dict[str, Any]]:
     """Lister les règles de blocage automatiques en attente de revue humaine."""
     rules = await mitigation_service.list_rules(status=STATUS_ACTIVE)
@@ -118,7 +119,7 @@ async def list_review_pending(
 @router.post("/review/confirm/{rule_id}", summary="Confirmer une règle A_REVOIR")
 async def confirm_review(
     rule_id: int,
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_permission("blocks.manage")),
 ) -> Dict[str, Any]:
     """Confirmer une règle qui était en A_REVOIR : elle devient CONFIRME et reste ACTIVE."""
     try:
@@ -136,7 +137,7 @@ async def confirm_review(
 @router.post("/review/deblock/{rule_id}", summary="Débloquer une règle A_REVOIR")
 async def deblock_review(
     rule_id: int,
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_permission("blocks.manage")),
 ) -> Dict[str, Any]:
     """Débloquer une règle A_REVOIR : elle passe en DEBLOQUE et le blocage iptables est levé."""
     try:

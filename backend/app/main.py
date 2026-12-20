@@ -127,14 +127,38 @@ async def app_lifespan(app: FastAPI):
     # 1 bis. Colonnes ajoutees apres la creation initiale : create_all ne modifie pas les tables existantes.
     try:
         inspector = inspect(engine)
+        is_sqlite = engine.dialect.name == "sqlite"
+        bool_default = "BOOLEAN DEFAULT 0" if is_sqlite else "BOOLEAN DEFAULT FALSE"
         if "users" in inspector.get_table_names():
             user_columns = {column["name"] for column in inspector.get_columns("users")}
-            if "full_name" not in user_columns:
+            user_additions = {
+                "full_name": "VARCHAR(100)",
+                "telephone": "VARCHAR(20)",
+                "nom_site": "VARCHAR(100)",
+                "permissions": "TEXT",
+                "must_change_password": bool_default,
+                "password_expires_at": "TIMESTAMP",
+                "failed_login_attempts": "INTEGER DEFAULT 0",
+                "locked_until": "TIMESTAMP",
+                "last_login": "TIMESTAMP",
+                "token_version": "INTEGER DEFAULT 0",
+                "created_at": "TIMESTAMP",
+            }
+            with engine.begin() as connection:
+                for column_name, column_ddl in user_additions.items():
+                    if column_name not in user_columns:
+                        connection.execute(
+                            text(f"ALTER TABLE users ADD COLUMN {column_name} {column_ddl}")
+                        )
+                        logger.info("Colonne users.%s ajoutee automatiquement.", column_name)
+        if "audit_logs" in inspector.get_table_names():
+            audit_columns = {column["name"] for column in inspector.get_columns("audit_logs")}
+            if "ip_address" not in audit_columns:
                 with engine.begin() as connection:
-                    connection.execute(text("ALTER TABLE users ADD COLUMN full_name VARCHAR(100)"))
-                logger.info("Colonne users.full_name ajoutee automatiquement.")
+                    connection.execute(text("ALTER TABLE audit_logs ADD COLUMN ip_address VARCHAR(45)"))
+                logger.info("Colonne audit_logs.ip_address ajoutee automatiquement.")
     except Exception as migration_err:
-        logger.error(f"Impossible d'ajouter la colonne users.full_name : {str(migration_err)}")
+        logger.error(f"Impossible d'appliquer les colonnes ajoutees : {str(migration_err)}")
 
     # 2. Synchronisation Alembic (sans bloquer le lancement en cas d'exception)
     try:
@@ -151,6 +175,23 @@ async def app_lifespan(app: FastAPI):
 
     # 3. Création / correction automatique du compte administrateur de démarrage
     _ensure_bootstrap_admin()
+
+    # 3 bis. Les anciens comptes non-admin (role='user') deviennent analystes.
+    try:
+        db = SessionLocal()
+        try:
+            migrated = (
+                db.query(User)
+                .filter(~User.role.in_(["admin", "analyst"]))
+                .update({User.role: "analyst"}, synchronize_session=False)
+            )
+            db.commit()
+            if migrated:
+                logger.info("%d compte(s) existant(s) migre(s) vers le role analyst.", migrated)
+        finally:
+            db.close()
+    except Exception as role_err:
+        logger.warning("Migration des roles existants impossible : %s", role_err)
 
     packet_queue: PacketQueueManager = PacketQueueManager(maxsize=5000)
     app.state.packet_queue = packet_queue

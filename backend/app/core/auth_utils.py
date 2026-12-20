@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import logging
+import hashlib
+import secrets
+import string
 import uuid
 import json
 import asyncio
@@ -78,6 +81,52 @@ def get_password_hash(password: str) -> str:
         logger.error(f"Erreur lors du hachage du mot de passe: {str(e)}")
         raise
 
+# Caractères non ambigus pour les mots de passe générés (pas de 0/O, 1/l/I).
+_PWD_LOWER = "abcdefghijkmnopqrstuvwxyz"
+_PWD_UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+_PWD_DIGITS = "23456789"
+_PWD_SYMBOLS = "!@#$%+=?"
+
+
+def generate_temp_password(length: int = 14) -> str:
+    """Génère un mot de passe temporaire robuste avec secrets (≥14 caractères)."""
+    length = max(14, length)
+    alphabet = _PWD_LOWER + _PWD_UPPER + _PWD_DIGITS + _PWD_SYMBOLS
+    chars = [
+        secrets.choice(_PWD_LOWER),
+        secrets.choice(_PWD_UPPER),
+        secrets.choice(_PWD_DIGITS),
+        secrets.choice(_PWD_SYMBOLS),
+    ]
+    chars.extend(secrets.choice(alphabet) for _ in range(length - len(chars)))
+    # Mélange aléatoire (Fisher-Yates avec secrets).
+    for index in range(len(chars) - 1, 0, -1):
+        swap = secrets.randbelow(index + 1)
+        chars[index], chars[swap] = chars[swap], chars[index]
+    return "".join(chars)
+
+
+def validate_password_policy(password: str) -> tuple[bool, str]:
+    """Politique serveur : longueur minimale, majuscule, minuscule, chiffre."""
+    minimum = int(settings.PASSWORD_MIN_LENGTH)
+    if not password or len(password) < minimum:
+        return False, f"Le mot de passe doit contenir au moins {minimum} caractères."
+    if len(password) > 128:
+        return False, "Le mot de passe ne doit pas dépasser 128 caractères."
+    if not any(ch.islower() for ch in password):
+        return False, "Le mot de passe doit contenir au moins une minuscule."
+    if not any(ch.isupper() for ch in password):
+        return False, "Le mot de passe doit contenir au moins une majuscule."
+    if not any(ch.isdigit() for ch in password):
+        return False, "Le mot de passe doit contenir au moins un chiffre."
+    return True, ""
+
+
+def hash_reset_token(token: str) -> str:
+    """Empreinte SHA-256 d'un jeton de réinitialisation (stocké haché)."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
 def create_access_token(data: Dict[str, Any], expires_delta: Optional[timedelta] = None, secret_key: Optional[str] = None) -> str:
     """
     Génère un jeton d'authentification JWT signé de manière unifiée en UTC.
@@ -117,7 +166,18 @@ def decode_access_token(token: str, secret_key: Optional[str] = None) -> Optiona
         jti: Optional[str] = payload.get("jti")
         if username is None:
             return None
-        return TokenData(username=username, jti=jti)
+        token_version_raw = payload.get("tv", 0)
+        try:
+            token_version = int(token_version_raw or 0)
+        except (TypeError, ValueError):
+            token_version = 0
+        return TokenData(
+            username=username,
+            jti=jti,
+            role=payload.get("role"),
+            token_version=token_version,
+            must_change_password=bool(payload.get("mcp", False)),
+        )
     except JWTError:
         return None
     except Exception as e:

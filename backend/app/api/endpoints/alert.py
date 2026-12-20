@@ -4,8 +4,9 @@ from sqlalchemy import func, case, or_
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timedelta, timezone
 
-from app.core.dependencies import get_db, get_current_admin_user
-from app.db.models import Alert, User
+from app.core.dependencies import get_db
+from app.core.permissions import require_permission
+from app.db.models import Alert, User, BlockedRule
 from app.engine.firewall import firewall_manager
 from app.services.websocket_manager import websocket_manager
 from app.services.threat_detector import threat_detector
@@ -14,22 +15,42 @@ from app.core.jwt_manager import jwt_key_manager
 
 router = APIRouter(prefix="/alerts", tags=["Alertes & Pare-feu"])
 
-@router.get("/banned-hosts", summary="Récupérer la liste des hôtes actuellement bloqués")
+@router.get("/banned-hosts", summary="Récupérer la liste des hôtes actuellement bloqués (toutes sources)")
 async def get_banned_hosts(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user)
+    current_user: User = Depends(require_permission("alerts.view"))
 ) -> List[Dict[str, Any]]:
     try:
-        banned_alerts = db.query(Alert).filter(Alert.is_blocked == True).order_by(Alert.timestamp.desc()).all()
         result = []
+
+        # 1. Récupérer les alertes bloquées (source: MANUAL / AI / AUTO_SCORE via Alert)
+        banned_alerts = db.query(Alert).filter(Alert.is_blocked == True).order_by(Alert.timestamp.desc()).all()
         for alert in banned_alerts:
             result.append({
                 "id": alert.id,
                 "source_ip": alert.source_ip,
                 "alert_type": alert.alert_type,
                 "timestamp_block": alert.timestamp.isoformat() if alert.timestamp else None,
-                "reason": f"Bloqué via Console (ID #{alert.id})"
+                "reason": f"Bloqué via Console (ID #{alert.id})",
+                "source": "ALERT"
             })
+
+        # 2. Récupérer les règles de blocage actives (source: AUTO_SCORE, AI, MANUAL, MCP via MitigationService)
+        blocked_rules = db.query(BlockedRule).filter(BlockedRule.status == "ACTIVE").order_by(BlockedRule.created_at.desc()).all()
+        for rule in blocked_rules:
+            # Éviter les doublons si l'IP est déjà dans les alertes
+            if not any(r["source_ip"] == rule.ip_address for r in result):
+                result.append({
+                    "id": rule.id,
+                    "source_ip": rule.ip_address,
+                    "alert_type": rule.reason or "Règle de blocage",
+                    "timestamp_block": rule.created_at.isoformat() if rule.created_at else None,
+                    "reason": f"{rule.source} - {rule.reason or 'Sans motif'}",
+                    "source": rule.source
+                })
+
+        # Trier par timestamp décroissant
+        result.sort(key=lambda x: x["timestamp_block"] or "", reverse=True)
         return result
     except Exception as e:
         raise HTTPException(
@@ -41,7 +62,7 @@ async def get_banned_hosts(
 async def get_alerts_log_history(
     limit: int = 100,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user)
+    current_user: User = Depends(require_permission("alerts.view"))
 ) -> List[Dict[str, Any]]:
     """
     Extrait l'historique permanent et formate le timestamp pour éviter le bug Invalid Date sur le client.
@@ -85,7 +106,7 @@ async def get_alerts_log_history(
 async def validate_and_execute_block(
     alert_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user)
+    current_user: User = Depends(require_permission("blocks.manage"))
 ) -> Dict[str, str]:
     try:
         alert = db.query(Alert).filter(Alert.id == alert_id).with_for_update().first()
@@ -141,7 +162,7 @@ async def unblock_ip_address(
     alert_id: int,
     payload: Dict[str, Any], 
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user)
+    current_user: User = Depends(require_permission("blocks.manage"))
 ) -> Dict[str, str]:
     ip_address = payload.get("ip")
     if not ip_address:
@@ -390,7 +411,7 @@ def search_alerts(
     until: Optional[str] = Query(None),
     q: Optional[str] = Query(None, max_length=200),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_permission("alerts.view")),
 ) -> Dict[str, Any]:
     """Retourne {items, total, limit, offset}. Filtres validés, SQL paramétré."""
     conditions = _build_alert_filters(ip, protocol, severity, status, alert_type, since, until, q)
@@ -434,7 +455,7 @@ def grouped_alerts(
     until: Optional[str] = Query(None),
     q: Optional[str] = Query(None, max_length=200),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_permission("alerts.view")),
 ) -> Dict[str, Any]:
     """Retourne {groups, total_groups, total_alerts} via un seul GROUP BY SQL."""
     by_key = by.strip().lower()

@@ -386,5 +386,80 @@ IDS-IPS ULPGL - Système de Détection et Prévention d'Intrusion
 
         return self.send_email(subject, body)
 
+    def send_account_credentials_email(
+        self,
+        to_email: str,
+        username: str,
+        temp_password: str,
+        full_name: Optional[str] = None,
+        role_label: str = "analyste",
+        expires_hours: Optional[int] = None,
+    ) -> bool:
+        """Envoie les identifiants initiaux/temporaires d'un compte.
+
+        Retourne False si SMTP est indisponible : la création du compte n'est
+        jamais bloquée par un échec d'envoi.
+        """
+        safe_name = escape(full_name or username)
+        safe_username = escape(username)
+        safe_password = escape(temp_password)
+        validity = (
+            f"Ce mot de passe temporaire expire dans {expires_hours} heures et devra etre change a la premiere connexion.\n"
+            if expires_hours
+            else "Ce mot de passe devra etre change a la premiere connexion.\n"
+        )
+        subject = "Vos identifiants d'acces SeeYou"
+        body = (
+            f"Bonjour {full_name or username},\n\n"
+            f"Un compte {role_label} a ete cree pour vous.\n"
+            f"Nom d'utilisateur : {username}\n"
+            f"Mot de passe temporaire : {temp_password}\n\n"
+            f"{validity}\n"
+            "Ne partagez pas ces informations.\n"
+        )
+        html_body = f"""\
+<html>
+  <body style="font-family: Arial, sans-serif; color: #222;">
+    <p>Bonjour {safe_name},</p>
+    <p>Un compte {escape(role_label)} a ete cree pour vous.</p>
+    <p>Nom d'utilisateur : <strong>{safe_username}</strong></p>
+    <p>Mot de passe temporaire : <strong>{safe_password}</strong></p>
+    <p>{escape(validity)}</p>
+  </body>
+</html>"""
+        return self.send_email(
+            subject,
+            body,
+            html_body,
+            to_email=to_email,
+            subject_prefix=None,
+        )
+
+    def send_access_request_notification(
+        self,
+        full_name: str,
+        email: str,
+        phone: Optional[str],
+        reason: Optional[str],
+    ) -> bool:
+        """Notifie l'administrateur d'une nouvelle demande d'accès (au plus une fois)."""
+        admin_email = self.admin_email
+        if not admin_email:
+            return False
+        subject = "Nouvelle demande d'acces analyste"
+        body = (
+            "Une nouvelle demande d'acces analyste a ete soumise.\n\n"
+            f"Nom complet : {full_name}\n"
+            f"E-mail : {email}\n"
+            f"Telephone : {phone or '-'}\n"
+            f"Motif : {reason or '-'}\n"
+        )
+        return self.send_email(
+            subject,
+            body,
+            to_email=admin_email,
+            subject_prefix=None,
+        )
+
 # Instance globale du service email
 email_service = EmailService()

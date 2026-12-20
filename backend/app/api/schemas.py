@@ -1,6 +1,7 @@
+import json
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 # SCHÉMAS LIÉS AUX ALERTES 
 class AlertCreate(BaseModel):
@@ -43,17 +44,76 @@ class User(BaseModel):
     email: EmailStr
     role: str
     is_active: bool
+    telephone: Optional[str] = None
+    nom_site: Optional[str] = None
+    permissions: list[str] = Field(default_factory=list)
+    must_change_password: bool = False
+    last_login: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    profile_complete: bool = False
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("permissions", mode="before")
+    @classmethod
+    def _parse_permissions(cls, value):
+        if value is None or value == "":
+            return []
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+                return parsed if isinstance(parsed, list) else []
+            except (ValueError, TypeError):
+                return []
+        return value
+
+    @field_validator("must_change_password", mode="before")
+    @classmethod
+    def _bool_default(cls, value):
+        return bool(value) if value is not None else False
+
+    @model_validator(mode="after")
+    def _profile_complete(self):
+        self.profile_complete = bool(
+            (self.full_name or "").strip()
+            and (self.telephone or "").strip()
+            and (self.nom_site or "").strip()
+        )
+        return self
 
 class ForgotPasswordRequest(BaseModel):
     """Demande de réinitialisation : seul l'e-mail est fourni."""
     email: EmailStr
 
 class ResetPasswordRequest(BaseModel):
-    """Réinitialisation effective : jeton signé et nouveau mot de passe."""
+    """Réinitialisation effective : jeton à usage unique et nouveau mot de passe."""
     token: str = Field(..., min_length=10)
     new_password: str = Field(..., min_length=8)
+
+class ChangePasswordRequest(BaseModel):
+    """Changement de mot de passe par un utilisateur authentifié."""
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=8)
+    confirm_password: Optional[str] = None
+
+class InitAdminRequest(BaseModel):
+    """Création du premier administrateur (uniquement si aucun admin n'existe)."""
+    full_name: str = Field(..., min_length=2, max_length=120)
+    username: str = Field(..., min_length=3, max_length=50)
+    email: EmailStr
+    telephone: str = Field(..., min_length=3, max_length=30)
+    site: str = Field(..., min_length=2, max_length=120)
+    secret: Optional[str] = None
+
+class BootstrapStatus(BaseModel):
+    needs_initialization: bool
+    secret_required: bool = False
+
+class ProfileUpdateRequest(BaseModel):
+    """Mise à jour de son propre profil (complément du profil administrateur)."""
+    full_name: str = Field(..., min_length=2, max_length=120)
+    telephone: str = Field(..., min_length=3, max_length=30)
+    site: str = Field(..., min_length=2, max_length=120)
 
 class MessageResponse(BaseModel):
     """Réponse texte générique (réinitialisation, etc.)."""
@@ -65,8 +125,15 @@ class Token(BaseModel):
     """Conteneur du jeton d'accès OAuth2 renvoyé au client."""
     access_token: str
     token_type: str
+    must_change_password: bool = False
+    role: Optional[str] = None
+    username: Optional[str] = None
+    profile_complete: bool = True
 
 class TokenData(BaseModel):
     """Structure de transport de la charge utile (payload) extraite du JWT."""
     username: Optional[str] = None
-    jti: Optional[str] = None 
+    jti: Optional[str] = None
+    role: Optional[str] = None
+    token_version: int = 0
+    must_change_password: bool = False
