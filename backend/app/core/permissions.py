@@ -7,6 +7,8 @@ from typing import Callable, Iterable, Optional
 from fastapi import Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core.dependencies import get_current_active_user
+
 # Catalogue fin des permissions accordables à un analyste.
 ANALYST_DEFAULT_PERMISSIONS: tuple[str, ...] = (
     "alerts.view",
@@ -71,7 +73,7 @@ def effective_permissions(user) -> set[str]:
 def require_permission(permission: str) -> Callable:
     """Dépendance FastAPI : admin autorisé, analyste si la permission est accordée."""
 
-    async def dependency(current_user=Depends(_get_active_user)):
+    async def dependency(current_user=Depends(get_current_active_user)):
         role = normalize_role(getattr(current_user, "role", None))
         if role == "admin":
             return current_user
@@ -83,10 +85,3 @@ def require_permission(permission: str) -> Callable:
         )
 
     return dependency
-
-
-def _get_active_user():
-    # Import tardif pour éviter un cycle dependencies -> permissions -> dependencies.
-    from app.core.dependencies import get_current_active_user
-
-    return Depends(get_current_active_user)
