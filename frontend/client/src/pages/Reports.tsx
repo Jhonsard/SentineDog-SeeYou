@@ -20,6 +20,7 @@ import {
   severityLabel,
   type SeverityLevel,
 } from "@/lib/logs";
+import { useAuth } from "@/contexts/AuthContext";
 
 type Frequency = "Hebdomadaire" | "Mensuel";
 
@@ -74,6 +75,7 @@ interface GeneratedReport {
   recommendations: string[];
   csv: string;
   sizeBytes: number;
+  alerts?: Array<Record<string, unknown>>;
 }
 
 interface ReportData {
@@ -463,6 +465,64 @@ function SummaryCard({
   );
 }
 
+function buildJsonReport(
+  report: GeneratedReport,
+  generatedBy: string,
+  frequency: Frequency,
+  referenceDate: string,
+) {
+  return {
+    metadata: {
+      generated_at: new Date().toISOString(),
+      generated_by: generatedBy || "inconnu",
+      format_version: "1.0",
+      filters: {
+        frequency,
+        reference_date: referenceDate,
+        period: report.period,
+        sections: report.sections,
+      },
+    },
+    summary: {
+      total_occurrences: report.summary.totalOccurrences,
+      previous_occurrences: report.summary.previousOccurrences,
+      signatures: report.summary.signatures,
+      sources: report.summary.sources,
+      treatment_rate_pct: report.summary.treatmentRate,
+      pending: report.summary.pending,
+    },
+    anomalies: report.anomalies.map((anomaly) => ({
+      name: anomaly.name,
+      category: anomaly.category,
+      occurrences: anomaly.occurrences,
+      previous: anomaly.previous,
+      severity: severityLabel(anomaly.severity),
+      source: anomaly.source,
+      last_seen: anomaly.lastSeen || null,
+    })),
+    sources: report.sources.map((source) => ({
+      source: source.source,
+      count: source.count,
+    })),
+    recommendations: report.recommendations,
+    alerts: report.alerts || [],
+  };
+}
+
+function downloadJson(payload: unknown, filename: string) {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: "application/json;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 function downloadCsv(csv: string, filename: string) {
   const blob = new Blob(["﻿" + csv], {
     type: "text/csv;charset=utf-8;",
@@ -483,6 +543,7 @@ interface ReportsProps {
 }
 
 export default function Reports({ alerts, onBackToLogs }: ReportsProps) {
+  const { username } = useAuth();
   const [frequency, setFrequency] = useState<Frequency>("Hebdomadaire");
   const [referenceDate, setReferenceDate] = useState(() =>
     new Date().toISOString().slice(0, 10),
@@ -551,6 +612,25 @@ export default function Reports({ alerts, onBackToLogs }: ReportsProps) {
       recommendations,
       csv,
       sizeBytes: new Blob([csv], { type: "text/csv" }).size,
+      alerts: period
+        ? alerts
+            .filter((alert) => inPeriod(alert.timestamp, period.start, period.end))
+            .map((alert) => ({
+              id: alert.id,
+              timestamp: alert.timestamp,
+              source_ip: alert.source_ip,
+              destination_ip: alert.destination_ip,
+              source_port: alert.source_port ?? null,
+              destination_port: alert.destination_port ?? null,
+              protocol: alert.protocol,
+              alert_type: alert.alert_type,
+              description: alert.description,
+              severity: alert.severity,
+              is_blocked: alert.is_blocked,
+              validated_by_admin: alert.validated_by_admin,
+              event_count: alert.event_count,
+            }))
+        : [],
     };
   };
 
@@ -633,6 +713,21 @@ export default function Reports({ alerts, onBackToLogs }: ReportsProps) {
           >
             <Download className="h-4 w-4" aria-hidden="true" />
             Exporter CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const preview = makeReport("APERÇU");
+              downloadJson(
+                buildJsonReport(preview, username || "", frequency, referenceDate),
+                `bilan-${new Date().toISOString().slice(0, 10)}.json`,
+              );
+            }}
+            disabled={!period}
+            className="inline-flex items-center gap-2 rounded-[4px] border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-60"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            Exporter JSON
           </button>
           <button
             type="button"
@@ -988,6 +1083,24 @@ export default function Reports({ alerts, onBackToLogs }: ReportsProps) {
                     >
                       <Download className="h-3 w-3" aria-hidden="true" />
                       CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadJson(
+                          buildJsonReport(
+                            report,
+                            username || "",
+                            frequency,
+                            referenceDate,
+                          ),
+                          `${report.id}.json`,
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-sm border border-border px-2 py-1 text-[10px] font-bold uppercase text-foreground transition-colors hover:bg-muted"
+                    >
+                      <Download className="h-3 w-3" aria-hidden="true" />
+                      JSON
                     </button>
                     <button
                       type="button"
