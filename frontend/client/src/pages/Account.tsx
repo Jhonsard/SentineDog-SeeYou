@@ -3,7 +3,21 @@ import { KeyRound, Save, User as UserIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Panel } from "@/components/dashboard/Panel";
 import { useAuth } from "@/contexts/AuthContext";
+import { useSite } from "@/contexts/SiteContext";
 import { API_ENDPOINTS } from "@/config";
+
+function formatDateTime(value?: string | null) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("fr-FR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 interface MeProfile {
   username: string;
@@ -25,6 +39,7 @@ interface AccountProps {
 
 export default function Account({ forceChange = false }: AccountProps) {
   const { token, replaceToken, username } = useAuth();
+  const { siteName, timezone } = useSite();
   const [profile, setProfile] = useState<MeProfile | null>(null);
   const [profileForm, setProfileForm] = useState({
     full_name: "",
@@ -73,7 +88,11 @@ export default function Account({ forceChange = false }: AccountProps) {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(profileForm),
+        // Le nom du site n'est plus modifiable ici (identité centralisée, D10).
+        body: JSON.stringify({
+          full_name: profileForm.full_name,
+          telephone: profileForm.telephone,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
@@ -239,7 +258,29 @@ export default function Account({ forceChange = false }: AccountProps) {
             </div>
             <div>
               <dt className="text-muted-foreground">Dernière connexion</dt>
-              <dd className="text-foreground">{profile?.last_login || "—"}</dd>
+              <dd className="text-foreground">
+                {formatDateTime(profile?.last_login)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Site</dt>
+              <dd className="text-foreground">{siteName}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Fuseau du site</dt>
+              <dd className="font-data-mono text-foreground">{timezone}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Compte créé le</dt>
+              <dd className="text-foreground">
+                {formatDateTime(profile?.created_at)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Statut</dt>
+              <dd className="text-foreground">
+                {profile?.is_active === false ? "Suspendu" : "Actif"}
+              </dd>
             </div>
           </dl>
 
@@ -277,18 +318,17 @@ export default function Account({ forceChange = false }: AccountProps) {
                 />
               </label>
               <label className="flex flex-col gap-1 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
-                Site ou organisation
+                Site (identité centralisée)
                 <input
                   type="text"
-                  value={profileForm.site}
-                  onChange={(event) =>
-                    setProfileForm((prev) => ({
-                      ...prev,
-                      site: event.target.value,
-                    }))
-                  }
-                  className="rounded-sm border border-input bg-background px-2 py-1.5 text-xs font-normal tracking-normal text-foreground"
+                  value={siteName}
+                  readOnly
+                  className="rounded-sm border border-input bg-background px-2 py-1.5 text-xs font-normal tracking-normal text-foreground opacity-70"
                 />
+                <span className="text-[10px] font-normal normal-case tracking-normal text-muted-foreground">
+                  Le nom du site se modifie dans Paramètres (administrateur
+                  principal uniquement).
+                </span>
               </label>
               <button
                 type="button"

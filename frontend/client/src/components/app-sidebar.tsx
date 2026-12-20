@@ -161,7 +161,7 @@ export function AppSidebar({ activeKey, onSelect }: AppSidebarProps) {
           <SidebarMenuItem>
             <SidebarMenuButton
               size="lg"
-              onClick={() => handleSelect("profile")}
+              onClick={() => handleSelect("account")}
             >
               <span className="grid h-8 w-8 place-items-center rounded-full border border-sidebar-border bg-sidebar text-[11px] font-bold">
                 AS

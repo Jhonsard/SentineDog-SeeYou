@@ -19,7 +19,6 @@ import ThreatIntel from "../pages/ThreatIntel";
 import LogsHub from "../pages/LogsHub";
 import AssetsHub from "../pages/AssetsHub";
 import Settings from "../pages/Settings";
-import UserProfile from "../pages/UserProfile";
 import AnalystsManagement from "../pages/AnalystsManagement";
 import Administrators from "../pages/Administrators";
 import Account from "../pages/Account";
@@ -72,7 +71,7 @@ const PAGE_TITLES: Record<Tab, string> = {
   "threat-intel": "Threat intelligence",
   assets: "Actifs",
   settings: "Paramètres",
-  profile: "Profil",
+  profile: "Mon compte",
   analysts: "Gestion des analystes",
   admins: "Administrateurs délégués",
   account: "Mon compte",
@@ -720,7 +719,7 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
             <ThemeToggle />
             <button
               type="button"
-              onClick={() => selectTab("profile")}
+              onClick={() => selectTab("account")}
               aria-label="Consulter le profil"
               className="grid h-9 w-9 place-items-center rounded-full border border-border bg-background text-[11px] font-bold text-foreground transition-colors hover:bg-muted"
             >
@@ -748,7 +747,7 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
             ) : currentTab === "assets" ? (
               <AssetsHub key="assets-hub" initialSection="assets" />
             ) : currentTab === "profile" ? (
-              <UserProfile />
+              <Account />
             ) : currentTab === "nodes" ? (
               <AssetsHub key="nodes-hub" initialSection="nodes" />
             ) : currentTab === "analysts" ? (

@@ -48,13 +48,12 @@ import {
   type ColorTheme,
 } from "@/contexts/ThemeContext";
 import { API_ENDPOINTS, API_BASE_URL } from "../config";
+import { useSite } from "@/contexts/SiteContext";
 
 const SETTINGS_STORAGE_KEY = "seeyou-settings";
 
 const DEFAULT_APP_SETTINGS = {
-  // General Settings
-  siteName: "ULPGL Security Console",
-  timezone: "UTC+2",
+  // General Settings (le nom et le fuseau du site viennent du backend)
   language: "fr",
 
   // Notification Settings
@@ -81,6 +80,27 @@ const DEFAULT_APP_SETTINGS = {
 
 export default function Settings() {
   const { theme, colorTheme, setColorTheme } = useTheme();
+  const { siteName, timezone, isPrimaryAdmin, renameSite } = useSite();
+  const [siteNameDraft, setSiteNameDraft] = useState(siteName);
+  const [renamingSite, setRenamingSite] = useState(false);
+
+  useEffect(() => {
+    setSiteNameDraft(siteName);
+  }, [siteName]);
+
+  const handleRenameSite = async () => {
+    setRenamingSite(true);
+    try {
+      const result = await renameSite(siteNameDraft.trim());
+      if (result.ok) {
+        toast.success("Nom du site mis à jour.");
+      } else {
+        toast.error(result.error || "Renommage impossible.");
+      }
+    } finally {
+      setRenamingSite(false);
+    }
+  };
   // Choix de thème en brouillon : appliqué seulement à la confirmation « Enregistrer ».
   const [draftColorTheme, setDraftColorTheme] =
     useState<ColorTheme>(colorTheme);
@@ -412,30 +432,56 @@ export default function Settings() {
                 <Label className="text-xs text-muted-foreground">
                   Site Name
                 </Label>
-                <Input
-                  value={appSettings.siteName}
-                  onChange={(e) =>
-                    setAppSettings({ ...appSettings, siteName: e.target.value })
-                  }
-                  className="bg-card border-input text-foreground text-sm"
-                />
+                {isPrimaryAdmin ? (
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <Input
+                      value={siteNameDraft}
+                      onChange={(e) => setSiteNameDraft(e.target.value)}
+                      className="bg-card border-input text-foreground text-sm"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0 gap-2"
+                      disabled={
+                        renamingSite ||
+                        siteNameDraft.trim().length < 2 ||
+                        siteNameDraft.trim() === siteName
+                      }
+                      onClick={() => void handleRenameSite()}
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      {renamingSite ? "Renommage..." : "Renommer le site"}
+                    </Button>
+                  </div>
+                ) : (
+                  <Input
+                    value={siteName}
+                    readOnly
+                    className="bg-card border-input text-foreground text-sm opacity-70"
+                  />
+                )}
+                <p className="text-[10px] text-muted-foreground">
+                  Identité centralisée côté serveur.{" "}
+                  {isPrimaryAdmin
+                    ? "Vous êtes administrateur principal : le renommage est immédiat."
+                    : "Seul l'administrateur principal peut modifier le nom du site."}
+                </p>
               </div>
               <div className="space-y-2">
                 <Label className="text-xs text-muted-foreground">
                   Timezone
                 </Label>
-                <select
-                  value={appSettings.timezone}
-                  onChange={(e) =>
-                    setAppSettings({ ...appSettings, timezone: e.target.value })
-                  }
-                  className="w-full bg-card border border-input rounded-md px-3 py-2 text-sm text-foreground focus:outline-none focus:border-foreground"
-                >
-                  <option value="UTC+0">UTC+0</option>
-                  <option value="UTC+1">UTC+1</option>
-                  <option value="UTC+2">UTC+2</option>
-                  <option value="UTC+3">UTC+3</option>
-                </select>
+                <Input
+                  value={timezone}
+                  readOnly
+                  className="bg-card border-input font-data-mono text-foreground text-sm opacity-70"
+                />
+                <p className="text-[10px] text-muted-foreground">
+                  Fuseau horaire défini côté serveur pour les journées et
+                  statistiques.
+                </p>
               </div>
               <div className="space-y-2">
                 <Label className="text-xs text-muted-foreground">
