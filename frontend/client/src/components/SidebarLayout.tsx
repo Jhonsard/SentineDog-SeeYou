@@ -739,9 +739,12 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
             ) : currentTab === "blacklist" ? (
               <BannedHosts />
             ) : currentTab === "threat-intel" ? (
-              <ThreatIntel />
+              <ThreatIntel liveAlerts={alerts} />
             ) : currentTab === "logs" ? (
-              <LogsHub onOpenReports={() => selectTab("reports")} />
+              <LogsHub
+                onOpenReports={() => selectTab("reports")}
+                liveAlerts={alerts}
+              />
             ) : currentTab === "assets" ? (
               <AssetsHub key="assets-hub" initialSection="assets" />
             ) : currentTab === "profile" ? (

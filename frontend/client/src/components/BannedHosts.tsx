@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   Clock,
@@ -13,19 +13,50 @@ import {
 import { Panel } from "@/components/dashboard/Panel";
 import { API_ENDPOINTS } from "@/config";
 import { useAuth } from "@/contexts/AuthContext";
+import { useSite } from "@/contexts/SiteContext";
 
 interface BannedHost {
+  source?: string;
   id: number;
   source_ip: string;
   alert_type: string;
   timestamp_block: string | null;
   reason: string;
+  /** Statut réel renvoyé par le backend (ACTIVE, BLOCKED, CANCELLED, EXPIRED, PENDING). */
+  status?: string;
+}
+
+const STATUS_LABELS: Record<string, string> = {
+  ACTIVE: "Actif",
+  BLOCKED: "Bloqué",
+  PENDING: "En attente",
+  CANCELLED: "Annulé",
+  EXPIRED: "Expiré",
+};
+
+function statusLabel(status?: string) {
+  const key = (status || "ACTIVE").toUpperCase();
+  return STATUS_LABELS[key] ?? key;
+}
+
+function isActiveStatus(status?: string) {
+  const key = (status || "ACTIVE").toUpperCase();
+  return key === "ACTIVE" || key === "BLOCKED";
 }
 
 function formatDate(value?: string | null) {
   if (!value) return "—";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("fr-FR");
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("fr-FR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZoneName: "short",
+  });
 }
 
 function SummaryCard({
@@ -61,10 +92,22 @@ function SummaryCard({
 
 export default function BannedHosts() {
   const { token } = useAuth();
+  const { today, timezone } = useSite();
   const [hosts, setHosts] = useState<BannedHost[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [selectedDate, setSelectedDate] = useState<string>(today);
+  const previousTodayRef = useRef<string>(today);
+
+  useEffect(() => {
+    if (previousTodayRef.current !== today) {
+      if (selectedDate === previousTodayRef.current) setSelectedDate(today);
+      previousTodayRef.current = today;
+    }
+  }, [today, selectedDate]);
+
+  const isToday = selectedDate === today;
   const [query, setQuery] = useState("");
   const [alertType, setAlertType] = useState("all");
   const [unbanTarget, setUnbanTarget] = useState<BannedHost | null>(null);
@@ -85,7 +128,12 @@ export default function BannedHosts() {
       setLoading(true);
       setLoadError(null);
       try {
-        const res = await fetch(API_ENDPOINTS.ALERTS.BANNED_HOSTS, {
+        // Aujourd'hui : hôtes actuellement bloqués (règles ACTIVE + alertes).
+        // Autre jour : historique des règles de ce jour avec leur statut réel.
+        const url = isToday
+          ? API_ENDPOINTS.ALERTS.BANNED_HOSTS
+          : `${API_ENDPOINTS.ALERTS.BANNED_HOSTS}?include_inactive=true&date=${encodeURIComponent(selectedDate)}`;
+        const res = await fetch(url, {
           headers: {
             Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
@@ -114,7 +162,7 @@ export default function BannedHosts() {
     return () => {
       cancelled = true;
     };
-  }, [token, reloadKey]);
+  }, [token, reloadKey, selectedDate, isToday]);
 
   useEffect(() => {
     function closeDialog(event: KeyboardEvent) {
@@ -127,24 +175,34 @@ export default function BannedHosts() {
   // Le backend renvoie une ligne par alerte bloquée : on regroupe par IP en
   // gardant l'alerte la plus récente, pour obtenir un registre lisible.
   const entries = useMemo(() => {
-    const byIp = new Map<string, BannedHost>();
+    const keyOf = (host: BannedHost) =>
+      isToday
+        ? host.source_ip
+        : `${host.source_ip}:${host.source ?? ""}:${host.id}:${host.status ?? ""}`;
+    const byKey = new Map<string, BannedHost>();
     for (const host of hosts) {
-      const existing = byIp.get(host.source_ip);
-      if (!existing) {
-        byIp.set(host.source_ip, host);
-        continue;
-      }
-      const existingTime = existing.timestamp_block
-        ? new Date(existing.timestamp_block).getTime()
-        : 0;
-      const hostTime = host.timestamp_block
-        ? new Date(host.timestamp_block).getTime()
-        : 0;
-      if (hostTime > existingTime) {
-        byIp.set(host.source_ip, host);
+      if (isToday) {
+        // Aujourd'hui : un hôte par IP, on garde l'entrée la plus récente.
+        const existing = byKey.get(host.source_ip);
+        if (!existing) {
+          byKey.set(host.source_ip, host);
+          continue;
+        }
+        const existingTime = existing.timestamp_block
+          ? new Date(existing.timestamp_block).getTime()
+          : 0;
+        const hostTime = host.timestamp_block
+          ? new Date(host.timestamp_block).getTime()
+          : 0;
+        if (hostTime > existingTime) {
+          byKey.set(host.source_ip, host);
+        }
+      } else {
+        // Historique : chaque règle/entrée garde son propre statut réel.
+        byKey.set(keyOf(host), host);
       }
     }
-    return Array.from(byIp.values()).sort((a, b) => {
+    return Array.from(byKey.values()).sort((a, b) => {
       const aTime = a.timestamp_block
         ? new Date(a.timestamp_block).getTime()
         : 0;
@@ -153,7 +211,7 @@ export default function BannedHosts() {
         : 0;
       return bTime - aTime;
     });
-  }, [hosts]);
+  }, [hosts, isToday]);
 
   const alertTypes = useMemo(
     () =>
@@ -167,9 +225,14 @@ export default function BannedHosts() {
     const needle = query.trim().toLowerCase();
     return entries.filter((entry) => {
       const haystack =
-        `${entry.id} ${entry.source_ip} ${entry.alert_type} ${entry.reason}`.toLowerCase();
+        `${entry.id} ${entry.source_ip} ${entry.alert_type} ${entry.reason} ${entry.source || ""}`.toLowerCase();
       const matchesQuery = needle === "" || haystack.includes(needle);
-      const matchesType = alertType === "all" || entry.alert_type === alertType;
+      let matchesType = alertType === "all";
+      if (alertType.startsWith("source:")) {
+        matchesType = entry.source === alertType.replace("source:", "");
+      } else {
+        matchesType = entry.alert_type === alertType;
+      }
       return matchesQuery && matchesType;
     });
   }, [entries, query, alertType]);
@@ -178,19 +241,23 @@ export default function BannedHosts() {
   const filtersActive = query.trim() !== "" || alertType !== "all";
 
   const exportCsv = () => {
-    const header = [
+          const header = [
       "ID",
       "Adresse IP",
+      "Source",
       "Type d'alerte",
       "Motif",
       "Bloqué depuis",
+      "Statut",
     ];
     const rows = filtered.map((entry) => [
       entry.id,
       entry.source_ip,
+      entry.source ?? "ALERT",
       entry.alert_type ?? "",
       entry.reason ?? "",
       formatDate(entry.timestamp_block),
+      statusLabel(entry.status),
     ]);
     const csv = [header, ...rows]
       .map((row) =>
@@ -268,15 +335,43 @@ export default function BannedHosts() {
             Hôtes actuellement bloqués par le moteur IPS.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={exportCsv}
-          disabled={filtered.length === 0}
-          className="inline-flex items-center gap-2 self-start rounded-[4px] border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-60 sm:self-auto"
-        >
-          <Download className="h-4 w-4" aria-hidden="true" />
-          Exporter CSV
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <div className="flex items-center gap-1.5 rounded-[4px] border border-border bg-background px-2 py-1.5 text-[11px] text-muted-foreground">
+            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+            <label className="flex items-center gap-1.5 font-semibold">
+              Jour
+              <input
+                type="date"
+                value={selectedDate}
+                max={today}
+                onChange={(event) =>
+                  setSelectedDate(event.target.value || today)
+                }
+                aria-label="Choisir le jour de la liste noire"
+                className="rounded-sm border border-input bg-background px-1.5 py-0.5 text-[11px] font-normal text-foreground"
+              />
+            </label>
+            <span className="hidden sm:inline">({timezone})</span>
+          </div>
+          {!isToday && (
+            <button
+              type="button"
+              onClick={() => setSelectedDate(today)}
+              className="rounded-[4px] border border-border bg-background px-2 py-1.5 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted"
+            >
+              Aujourd&apos;hui
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={exportCsv}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center gap-2 rounded-[4px] border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-60"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            Exporter CSV
+          </button>
+        </div>
       </div>
 
       {/* Retour d'action */}
@@ -312,9 +407,9 @@ export default function BannedHosts() {
         />
         <SummaryCard
           icon={<Activity className="h-4 w-4" aria-hidden="true" />}
-          label="Types d'alerte"
-          value={alertTypes.length}
-          note="Origines distinctes"
+          label="Sources de blocage"
+          value={[...new Set(entries.map(e => e.source).filter(Boolean))].length}
+          note="ALERT, AUTO_SCORE, AI, MANUAL, MCP"
         />
         <SummaryCard
           icon={<Clock className="h-4 w-4" aria-hidden="true" />}
@@ -344,13 +439,18 @@ export default function BannedHosts() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
-                Type d'alerte
+                Filtrer par
                 <select
                   value={alertType}
                   onChange={(event) => setAlertType(event.target.value)}
                   className="rounded-sm border border-input bg-background px-2 py-1 text-[11px] text-foreground"
                 >
                   <option value="all">Tous</option>
+                  <option value="source:ALERT">Source: ALERT</option>
+                  <option value="source:AUTO_SCORE">Source: AUTO_SCORE</option>
+                  <option value="source:AI">Source: AI</option>
+                  <option value="source:MANUAL">Source: MANUAL</option>
+                  <option value="source:MCP">Source: MCP</option>
                   {alertTypes.map((type) => (
                     <option key={type} value={type}>
                       {type}
@@ -381,6 +481,7 @@ export default function BannedHosts() {
               <thead>
                 <tr className="border-b border-border bg-muted text-[10px] uppercase tracking-wider text-muted-foreground">
                   <th className="px-4 py-2 text-left">Indicateur</th>
+                  <th className="px-4 py-2 text-left">Source</th>
                   <th className="px-4 py-2 text-left">Type d'alerte</th>
                   <th className="px-4 py-2 text-left">Motif</th>
                   <th className="px-4 py-2 text-left">Bloqué depuis</th>
@@ -392,7 +493,7 @@ export default function BannedHosts() {
                 {loading ? (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={7}
                       className="h-24 text-center font-data-mono text-xs italic text-muted-foreground"
                     >
                       Chargement du registre...
@@ -400,7 +501,7 @@ export default function BannedHosts() {
                   </tr>
                 ) : loadError ? (
                   <tr>
-                    <td colSpan={6} className="h-24 text-center">
+                    <td colSpan={7} className="h-24 text-center">
                       <p className="font-data-mono text-xs italic text-muted-foreground">
                         {loadError}
                       </p>
@@ -416,7 +517,7 @@ export default function BannedHosts() {
                 ) : filtered.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={7}
                       className="h-24 text-center font-data-mono text-xs italic text-muted-foreground"
                     >
                       {emptyMessage}
@@ -425,7 +526,7 @@ export default function BannedHosts() {
                 ) : (
                   filtered.map((entry) => (
                     <tr
-                      key={entry.source_ip}
+                      key={`${entry.source_ip}-${entry.source ?? "ALERT"}-${entry.id}-${entry.status ?? ""}`}
                       className="transition-colors hover:bg-muted/50"
                     >
                       <td className="px-4 py-2">
@@ -436,6 +537,11 @@ export default function BannedHosts() {
                           <span className="text-[10px] text-muted-foreground">
                             #{entry.id}
                           </span>
+                        </span>
+                      </td>
+                      <td className="px-4 py-2 text-secondary-foreground">
+                        <span className="inline-flex items-center gap-1 rounded-sm border border-border px-2 py-0.5 text-[9px] font-bold uppercase text-foreground">
+                          {entry.source || "ALERT"}
                         </span>
                       </td>
                       <td className="px-4 py-2 text-secondary-foreground">
@@ -450,19 +556,23 @@ export default function BannedHosts() {
                       <td className="px-4 py-2">
                         <span className="inline-flex items-center gap-1 rounded-sm border border-border px-2 py-0.5 text-[10px] font-bold uppercase text-foreground">
                           <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                          Actif
+                          {statusLabel(entry.status)}
                         </span>
                       </td>
                       <td className="px-4 py-2 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setUnbanTarget(entry)}
-                          aria-label={`Débloquer ${entry.source_ip}`}
-                          className="inline-flex items-center gap-1 rounded-sm border border-border px-2 py-1 text-[10px] font-bold uppercase text-foreground transition-colors hover:bg-muted"
-                        >
-                          <Unlock className="h-3 w-3" aria-hidden="true" />
-                          Débloquer
-                        </button>
+                        {isActiveStatus(entry.status) ? (
+                          <button
+                            type="button"
+                            onClick={() => setUnbanTarget(entry)}
+                            aria-label={`Débloquer ${entry.source_ip}`}
+                            className="inline-flex items-center gap-1 rounded-sm border border-border px-2 py-1 text-[10px] font-bold uppercase text-foreground transition-colors hover:bg-muted"
+                          >
+                            <Unlock className="h-3 w-3" aria-hidden="true" />
+                            Débloquer
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-muted-foreground">—</span>
+                        )}
                       </td>
                     </tr>
                   ))
@@ -518,32 +628,28 @@ export default function BannedHosts() {
 
           <Panel className="p-4">
             <h3 className="text-[13px] font-semibold text-foreground">
-              Types d'alerte
+              Sources de blocage
             </h3>
             <p className="mt-0.5 text-[10px] text-muted-foreground">
-              Répartition des hôtes bloqués
+              Répartition par origine
             </p>
             <div className="mt-4 space-y-2">
-              {alertTypes.length === 0 ? (
-                <p className="text-[11px] italic text-muted-foreground">—</p>
-              ) : (
-                alertTypes.map((type) => (
-                  <div
-                    key={type}
-                    className="flex items-center justify-between gap-2 text-[11px]"
-                  >
+              {(() => {
+                const sources = [...new Set(entries.map(e => e.source).filter(Boolean))];
+                if (sources.length === 0) return <p className="text-[11px] italic text-muted-foreground">—</p>;
+                return sources.map((src) => (
+                  <div key={src} className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="truncate text-secondary-foreground">
-                      {type}
+                      <span className="inline-flex items-center gap-1 rounded-sm border border-border px-2 py-0.5 text-[9px] font-bold uppercase text-foreground">
+                        {src}
+                      </span>
                     </span>
                     <span className="font-data-mono font-semibold text-foreground">
-                      {
-                        entries.filter((entry) => entry.alert_type === type)
-                          .length
-                      }
+                      {entries.filter((entry) => entry.source === src).length}
                     </span>
                   </div>
-                ))
-              )}
+                ));
+              })()}
             </div>
           </Panel>
         </aside>

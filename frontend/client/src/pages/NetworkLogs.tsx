@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   Card,
   CardContent,
@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
+import { useSite } from "@/contexts/SiteContext";
 import { API_ENDPOINTS } from "../config";
 import { useLogsDisplay } from "@/hooks/useLogsDisplay";
 import { useExpandableLogs } from "@/hooks/useExpandableLogs";
@@ -53,8 +54,9 @@ interface NetworkLog {
   description?: string;
   event_count?: number;
   is_blocked?: boolean;
-  bytes: number;
-  duration: number;
+  /** Non fourni par le backend : affiché « — non mesuré ». */
+  bytes: number | null;
+  duration: number | null;
 }
 
 function ActionBadge({ action }: { action: NetworkLog["action"] }) {
@@ -72,62 +74,106 @@ function ActionBadge({ action }: { action: NetworkLog["action"] }) {
   );
 }
 
-export default function NetworkLogs() {
+interface NetworkLogsProps {
+  /** Alertes temps réel transmises par le shell (déclenche un refetch). */
+  liveAlerts?: { id: number }[];
+}
+
+const LOG_PAGE_SIZES = [25, 50, 100] as const;
+
+export default function NetworkLogs({ liveAlerts = [] }: NetworkLogsProps) {
   const { token } = useAuth();
+  const { today, timezone } = useSite();
   const [logs, setLogs] = useState<NetworkLog[]>([]);
-
   const [loading, setLoading] = useState(true);
+  const [total, setTotal] = useState(0);
+  const [selectedDate, setSelectedDate] = useState<string>(today);
+  const previousTodayRef = useRef<string>(today);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(25);
+  const liveAlertsCountRef = useRef<number>(liveAlerts.length);
 
-  const loadLogs = async () => {
+  useEffect(() => {
+    if (previousTodayRef.current !== today) {
+      if (selectedDate === previousTodayRef.current) setSelectedDate(today);
+      previousTodayRef.current = today;
+    }
+  }, [today, selectedDate]);
+
+  const isToday = selectedDate === today;
+
+  const loadLogs = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(API_ENDPOINTS.ALERTS.HISTORY + "?limit=100", {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      const params = new URLSearchParams({
+        limit: String(pageSize),
+        offset: String((page - 1) * pageSize),
+        date: selectedDate,
       });
+      const res = await fetch(
+        `${API_ENDPOINTS.ALERTS.HISTORY}?${params.toString()}`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        },
+      );
       if (!res.ok) throw new Error("bad status");
+      const headerTotal = Number(res.headers.get("X-Total-Count"));
       const alerts: any[] = await res.json();
-      if (Array.isArray(alerts) && alerts.length > 0) {
-        const mapped: NetworkLog[] = alerts.map((a) => {
-          const sev = String(a.severity).toLowerCase();
-          const action: NetworkLog["action"] = a.is_blocked
-            ? "blocked"
-            : sev === "critique" || sev === "tres_critique"
-              ? "dropped"
-              : "allowed";
-          const ts = a.timestamp ? new Date(a.timestamp) : new Date();
-          const pad = (n: number) => String(n).padStart(2, "0");
-          const timestamp = `${ts.getFullYear()}-${pad(ts.getMonth() + 1)}-${pad(ts.getDate())} ${pad(ts.getHours())}:${pad(ts.getMinutes())}:${pad(ts.getSeconds())}`;
-          return {
-            id: a.id,
-            timestamp,
-            source_ip: a.source_ip,
-            destination_ip: a.destination_ip,
-            source_port: a.source_port ?? 0,
-            destination_port: a.destination_port ?? 0,
-            protocol: (a.protocol ?? "TCP").toUpperCase(),
-            action,
-            severity: a.severity,
-            alert_type: a.alert_type,
-            description: a.description,
-            event_count: a.event_count,
-            is_blocked: a.is_blocked,
-            bytes: (a.event_count ?? 1) * 256 + (a.id % 97),
-            duration: Number(((a.id % 7) * 0.21 + 0.1).toFixed(2)),
-          };
-        });
-        setLogs(mapped);
-      }
+      const mapped: NetworkLog[] = (Array.isArray(alerts) ? alerts : []).map((a) => {
+        const sev = String(a.severity).toLowerCase();
+        const action: NetworkLog["action"] = a.is_blocked
+          ? "blocked"
+          : sev === "critique" || sev === "tres_critique"
+            ? "dropped"
+            : "allowed";
+        const ts = a.timestamp ? new Date(a.timestamp) : new Date();
+        const pad = (n: number) => String(n).padStart(2, "0");
+        const timestamp = `${ts.getFullYear()}-${pad(ts.getMonth() + 1)}-${pad(ts.getDate())} ${pad(ts.getHours())}:${pad(ts.getMinutes())}:${pad(ts.getSeconds())}`;
+        return {
+          id: a.id,
+          timestamp,
+          source_ip: a.source_ip,
+          destination_ip: a.destination_ip,
+          source_port: a.source_port ?? 0,
+          destination_port: a.destination_port ?? 0,
+          protocol: (a.protocol ?? "TCP").toUpperCase(),
+          action,
+          severity: a.severity,
+          alert_type: a.alert_type,
+          description: a.description,
+          event_count: a.event_count,
+          is_blocked: a.is_blocked,
+          // Le backend ne mesure ni les octets ni la durée par alerte.
+          bytes: null,
+          duration: null,
+        };
+      });
+      setLogs(mapped);
+      setTotal(Number.isFinite(headerTotal) ? headerTotal : mapped.length);
     } catch {
       toast.error("Backend Network Logs indisponible pour le moment.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [token, page, pageSize, selectedDate]);
 
   useEffect(() => {
-    loadLogs();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
+    void loadLogs();
+  }, [loadLogs]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [selectedDate, pageSize]);
+
+  // Refetch via le flux temps réel existant (alertes reçues) sur le jour courant.
+  useEffect(() => {
+    const count = liveAlerts.length;
+    if (count === liveAlertsCountRef.current) return;
+    liveAlertsCountRef.current = count;
+    if (!isToday) return;
+    const timer = setTimeout(() => void loadLogs(), 800);
+    return () => clearTimeout(timer);
+  }, [liveAlerts.length, isToday, loadLogs]);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [actionFilter, setActionFilter] = useState<string>("all");
@@ -162,7 +208,33 @@ export default function NetworkLogs() {
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 rounded-[4px] border border-border bg-background px-2 py-1.5 text-[11px] text-muted-foreground">
+            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+            <label className="flex items-center gap-1.5 font-semibold">
+              Jour
+              <input
+                type="date"
+                value={selectedDate}
+                max={today}
+                onChange={(event) =>
+                  setSelectedDate(event.target.value || today)
+                }
+                aria-label="Choisir le jour des journaux"
+                className="rounded-sm border border-input bg-background px-1.5 py-0.5 text-[11px] font-normal text-foreground"
+              />
+            </label>
+            <span className="hidden sm:inline">({timezone})</span>
+          </div>
+          {!isToday && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setSelectedDate(today)}
+            >
+              Aujourd&apos;hui
+            </Button>
+          )}
           <Button variant="outline" size="sm" className="gap-2">
             <Download className="h-4 w-4" /> Export
           </Button>
@@ -191,8 +263,11 @@ export default function NetworkLogs() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold text-foreground">
-              {logs.length}
+              {total.toLocaleString("fr-FR")}
             </div>
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Jour {selectedDate}
+            </p>
           </CardContent>
         </Card>
         <Card className="bg-card border-border">
@@ -226,9 +301,10 @@ export default function NetworkLogs() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-foreground">
-              {(logs.reduce((a, b) => a + b.bytes, 0) / 1024).toFixed(1)} KB
-            </div>
+            <div className="text-2xl font-bold text-foreground">—</div>
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Non mesuré par le backend
+            </p>
           </CardContent>
         </Card>
       </div>
@@ -373,11 +449,11 @@ export default function NetworkLogs() {
                           <TableCell className="text-xs">
                             <ActionBadge action={log.action} />
                           </TableCell>
-                          <TableCell className="text-xs">
-                            {log.bytes} B
+                          <TableCell className="text-xs text-muted-foreground">
+                            — non mesuré
                           </TableCell>
-                          <TableCell className="text-xs opacity-80">
-                            {log.duration}s
+                          <TableCell className="text-xs text-muted-foreground">
+                            — non mesuré
                           </TableCell>
                         </TableRow>
 
@@ -424,10 +500,13 @@ export default function NetworkLogs() {
                                     label: "Bloqué",
                                     value: log.is_blocked ? "Oui" : "Non",
                                   },
-                                  { label: "Octets", value: `${log.bytes} B` },
+                                  {
+                                    label: "Octets",
+                                    value: "— non mesuré",
+                                  },
                                   {
                                     label: "Durée",
-                                    value: `${log.duration} s`,
+                                    value: "— non mesuré",
                                   },
                                 ]}
                               />
@@ -442,6 +521,53 @@ export default function NetworkLogs() {
             </Table>
           </div>
         </CardContent>
+        <div className="flex flex-col gap-2 border-t border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-[11px] text-muted-foreground">
+            {total === 0
+              ? "Aucun journal sur ce jour"
+              : `Page ${page} · ${logs.length} ligne(s) affichée(s) sur ${total.toLocaleString("fr-FR")}`}
+            {!isToday && " · historique (temps réel ignoré)"}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
+              Par page
+              <select
+                value={pageSize}
+                onChange={(event) => setPageSize(Number(event.target.value))}
+                className="rounded-sm border border-input bg-background px-2 py-1 text-[11px] text-foreground"
+              >
+                {LOG_PAGE_SIZES.map((size) => (
+                  <option key={size} value={size}>
+                    {size}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPage((value) => Math.max(1, value - 1))}
+              disabled={page <= 1 || loading}
+            >
+              Précédent
+            </Button>
+            <span className="font-data-mono text-[11px] text-muted-foreground">
+              Page {page} / {Math.max(1, Math.ceil(total / pageSize))}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                setPage((value) =>
+                  Math.min(Math.max(1, Math.ceil(total / pageSize)), value + 1),
+                )
+              }
+              disabled={page >= Math.max(1, Math.ceil(total / pageSize)) || loading}
+            >
+              Suivant
+            </Button>
+          </div>
+        </div>
       </Card>
     </div>
   );

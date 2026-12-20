@@ -3,9 +3,11 @@ import NetworkLogs from "./NetworkLogs";
 
 interface LogsHubProps {
   onOpenReports: () => void;
+  /** Alertes temps réel transmises par le shell (refetch des journaux). */
+  liveAlerts?: { id: number }[];
 }
 
-export default function LogsHub({ onOpenReports }: LogsHubProps) {
+export default function LogsHub({ onOpenReports, liveAlerts }: LogsHubProps) {
   return (
     <div className="flex flex-col">
       <div className="flex flex-col gap-3 p-4 pb-0 sm:p-6 sm:pb-0 lg:px-[30px] lg:pt-[28px]">
@@ -32,7 +34,7 @@ export default function LogsHub({ onOpenReports }: LogsHubProps) {
         </div>
       </div>
 
-      <NetworkLogs />
+      <NetworkLogs liveAlerts={liveAlerts} />
     </div>
   );
 }

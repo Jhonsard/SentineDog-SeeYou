@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   Card,
   CardContent,
@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
+import { useSite } from "@/contexts/SiteContext";
 import { API_ENDPOINTS } from "../config";
 import { useLogsDisplay } from "@/hooks/useLogsDisplay";
 import { useExpandableLogs } from "@/hooks/useExpandableLogs";
@@ -43,40 +44,62 @@ interface Threat {
   threat_type: string;
   source: string;
   severity: "low" | "medium" | "high" | "critical";
-  confidence: number;
+  /** Le backend ne fournit pas de score de confiance : null = non mesuré. */
+  confidence: number | null;
   first_seen: string;
   last_seen: string;
   description: string;
   indicators: string[];
 }
 
-export default function ThreatIntel() {
+interface ThreatIntelProps {
+  /** Alertes temps réel transmises par le shell (déclenche un refetch). */
+  liveAlerts?: { id: number }[];
+}
+
+export default function ThreatIntel({ liveAlerts = [] }: ThreatIntelProps) {
   const { token } = useAuth();
+  const { today, timezone } = useSite();
   const [threats, setThreats] = useState<Threat[]>([]);
   const [loading, setLoading] = useState(true);
+  const [selectedDate, setSelectedDate] = useState<string>(today);
+  const previousTodayRef = useRef<string>(today);
+  const liveAlertsCountRef = useRef<number>(liveAlerts.length);
 
-  const loadThreats = async () => {
+  useEffect(() => {
+    if (previousTodayRef.current !== today) {
+      if (selectedDate === previousTodayRef.current) setSelectedDate(today);
+      previousTodayRef.current = today;
+    }
+  }, [today, selectedDate]);
+
+  const isToday = selectedDate === today;
+
+  const loadThreats = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(API_ENDPOINTS.ALERTS.HISTORY + "?limit=100", {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      const params = new URLSearchParams({
+        limit: "100",
+        date: selectedDate,
       });
+      const res = await fetch(
+        `${API_ENDPOINTS.ALERTS.HISTORY}?${params.toString()}`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        },
+      );
       if (!res.ok) throw new Error("bad status");
       const alerts: any[] = await res.json();
-      if (Array.isArray(alerts) && alerts.length > 0) {
-        const sevMap: Record<string, Threat["severity"]> = {
-          tres_critique: "critical",
-          critique: "critical",
-          warning: "high",
-          normal: "low",
-        };
-        const confMap: Record<string, number> = {
-          critical: 95,
-          high: 84,
-          medium: 72,
-          low: 60,
-        };
-        const mapped: Threat[] = alerts.map((a) => {
+      const sevMap: Record<string, Threat["severity"]> = {
+        tres_critique: "critical",
+        critique: "critical",
+        critical: "critical",
+        high: "critical",
+        warning: "high",
+        normal: "low",
+      };
+      const mapped: Threat[] = (Array.isArray(alerts) ? alerts : []).map(
+        (a) => {
           const severity = sevMap[String(a.severity).toLowerCase()] ?? "medium";
           const day = (
             a.timestamp
@@ -88,7 +111,8 @@ export default function ThreatIntel() {
             threat_type: a.alert_type ?? "Unknown",
             source: a.source_ip ?? "SOC Sensor",
             severity,
-            confidence: confMap[severity],
+            // Aucun score de confiance n'est fourni par le backend.
+            confidence: null,
             first_seen: day,
             last_seen: day,
             description: a.description ?? "",
@@ -96,20 +120,29 @@ export default function ThreatIntel() {
               Boolean,
             ) as string[],
           };
-        });
-        setThreats(mapped);
-      }
+        },
+      );
+      setThreats(mapped);
     } catch {
       toast.error("Backend Threat indisponible pour le moment.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [token, selectedDate]);
 
   useEffect(() => {
-    loadThreats();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
+    void loadThreats();
+  }, [loadThreats]);
+
+  // Refetch via le flux temps réel existant (jour courant).
+  useEffect(() => {
+    const count = liveAlerts.length;
+    if (count === liveAlertsCountRef.current) return;
+    liveAlertsCountRef.current = count;
+    if (!isToday) return;
+    const timer = setTimeout(() => void loadThreats(), 800);
+    return () => clearTimeout(timer);
+  }, [liveAlerts.length, isToday, loadThreats]);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [severityFilter, setSeverityFilter] = useState<string>("all");
@@ -142,7 +175,32 @@ export default function ThreatIntel() {
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 rounded-[4px] border border-border bg-background px-2 py-1.5 text-[11px] text-muted-foreground">
+            <label className="flex items-center gap-1.5 font-semibold">
+              Jour
+              <input
+                type="date"
+                value={selectedDate}
+                max={today}
+                onChange={(event) =>
+                  setSelectedDate(event.target.value || today)
+                }
+                aria-label="Choisir le jour des menaces"
+                className="rounded-sm border border-input bg-background px-1.5 py-0.5 text-[11px] font-normal text-foreground"
+              />
+            </label>
+            <span className="hidden sm:inline">({timezone})</span>
+          </div>
+          {!isToday && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setSelectedDate(today)}
+            >
+              Aujourd&apos;hui
+            </Button>
+          )}
           {loading && (
             <span className="flex items-center gap-1.5 rounded-md border border-input px-2 py-1 text-[11px] text-muted-foreground">
               <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />{" "}
@@ -212,15 +270,10 @@ export default function ThreatIntel() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-foreground">
-              {threats.length
-                ? Math.round(
-                    threats.reduce((a, b) => a + b.confidence, 0) /
-                      threats.length,
-                  )
-                : 0}
-              %
-            </div>
+            <div className="text-2xl font-bold text-foreground">—</div>
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Non mesurée par le backend
+            </p>
           </CardContent>
         </Card>
       </div>
@@ -339,8 +392,10 @@ export default function ThreatIntel() {
                           <TableCell className="text-xs">
                             <SeverityBadge severity={threat.severity} />
                           </TableCell>
-                          <TableCell className="text-xs">
-                            {threat.confidence}%
+                          <TableCell className="text-xs text-muted-foreground">
+                            {threat.confidence === null
+                              ? "— non mesuré"
+                              : `${threat.confidence}%`}
                           </TableCell>
                           <TableCell className="text-xs opacity-80">
                             {threat.last_seen}
@@ -380,7 +435,10 @@ export default function ThreatIntel() {
                                   },
                                   {
                                     label: "Confiance",
-                                    value: `${threat.confidence}%`,
+                                    value:
+                                      threat.confidence === null
+                                        ? "Non mesurée"
+                                        : `${threat.confidence}%`,
                                   },
                                   {
                                     label: "Première détection",
