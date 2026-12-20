@@ -74,7 +74,6 @@ const PAGE_TITLES: Record<Tab, string> = {
   interface: "Interface réseau",
   analysts: "Gestion des analystes",
   account: "Mon compte",
-  interface: "Interface réseau",
   nodes: "Nœuds",
 };
 
