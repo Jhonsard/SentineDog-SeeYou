@@ -372,6 +372,26 @@ class Settings(BaseSettings):
     TEMP_PASSWORD_VALIDITY_HOURS: int = Field(default=72, ge=1, le=720)
     PASSWORD_MIN_LENGTH: int = Field(default=10, ge=8, le=128)
 
+    # --- Site et périodes locales (D2) ---
+    # Fuseau horaire par défaut du site, utilisé pour les bornes [00:00, 24:00)
+    # des statistiques journalières et des historiques par date.
+    SITE_TIMEZONE: str = Field(
+        default="Africa/Lubumbashi",
+        description="Fuseau horaire IANA par défaut du site (ex: Africa/Lubumbashi).",
+    )
+
+    @field_validator("SITE_TIMEZONE")
+    @classmethod
+    def validate_site_timezone(cls, v: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        value = (v or "Africa/Lubumbashi").strip() or "Africa/Lubumbashi"
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError(f"SITE_TIMEZONE invalide : {value!r}.")
+        return value
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

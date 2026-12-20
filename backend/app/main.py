@@ -334,6 +334,14 @@ app.add_middleware(
     allow_credentials=settings.CORS_ALLOW_CREDENTIALS,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"] if settings.CORS_ENVIRONMENT != "dev" else ["*"],
     allow_headers=["*"] if settings.CORS_ENVIRONMENT == "dev" else ["Authorization", "Content-Type", "Accept"],
+    expose_headers=[
+        "X-Total-Count",
+        "X-Limit",
+        "X-Offset",
+        "X-Period-Start",
+        "X-Period-End",
+        "X-Timezone",
+    ],
 )
 
 # Rate limiting global sur les endpoints sensibles

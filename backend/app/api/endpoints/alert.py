@@ -1,10 +1,17 @@
-from fastapi import APIRouter, Depends, HTTPException, status, WebSocket, WebSocketDisconnect, Query
+from fastapi import APIRouter, Depends, HTTPException, status, WebSocket, WebSocketDisconnect, Query, Response
 from sqlalchemy.orm import Session
 from sqlalchemy import func, case, or_
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timedelta, timezone
 
 from app.core.dependencies import get_db
+from app.core.time_period import (
+    PeriodBounds,
+    PeriodError,
+    get_zone,
+    resolve_period,
+    site_timezone_name,
+)
 from app.core.permissions import require_permission
 from app.db.models import Alert, User, BlockedRule
 from app.engine.firewall import firewall_manager
@@ -15,16 +22,53 @@ from app.core.jwt_manager import jwt_key_manager
 
 router = APIRouter(prefix="/alerts", tags=["Alertes & Pare-feu"])
 
+# Sévérités considérées comme critiques (même définition que la carte Alertes).
+_CRITICAL_SEVERITIES = ("critique", "tres_critique", "critical", "high")
+
+
+def _resolve_period_or_400(
+    db: Session,
+    date_value: Optional[str],
+    period: Optional[str],
+    date_from: Optional[str],
+    date_to: Optional[str],
+    default_today: bool = False,
+) -> Optional[PeriodBounds]:
+    """Convertit PeriodError en HTTPException (422 format, 400 date future)."""
+    try:
+        return resolve_period(
+            db,
+            date_value=date_value,
+            period=period,
+            date_from=date_from,
+            date_to=date_to,
+            default_today=default_today,
+        )
+    except PeriodError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
 @router.get("/banned-hosts", summary="Récupérer la liste des hôtes actuellement bloqués (toutes sources)")
 async def get_banned_hosts(
+    include_inactive: bool = Query(False, description="Inclure aussi les règles CANCELLED/EXPIRED/PENDING."),
+    date_value: Optional[str] = Query(None, alias="date"),
+    period: Optional[str] = Query(None, max_length=20),
+    date_from: Optional[str] = Query(None, alias="from"),
+    date_to: Optional[str] = Query(None, alias="to"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("alerts.view"))
 ) -> List[Dict[str, Any]]:
+    bounds = _resolve_period_or_400(db, date_value, period, date_from, date_to)
     try:
         result = []
 
         # 1. Récupérer les alertes bloquées (source: MANUAL / AI / AUTO_SCORE via Alert)
-        banned_alerts = db.query(Alert).filter(Alert.is_blocked == True).order_by(Alert.timestamp.desc()).all()
+        alerts_query = db.query(Alert).filter(Alert.is_blocked == True)  # noqa: E712
+        if bounds is not None:
+            alerts_query = alerts_query.filter(
+                Alert.timestamp >= bounds.start_utc, Alert.timestamp < bounds.end_utc
+            )
+        banned_alerts = alerts_query.order_by(Alert.timestamp.desc()).all()
         for alert in banned_alerts:
             result.append({
                 "id": alert.id,
@@ -32,26 +76,39 @@ async def get_banned_hosts(
                 "alert_type": alert.alert_type,
                 "timestamp_block": alert.timestamp.isoformat() if alert.timestamp else None,
                 "reason": f"Bloqué via Console (ID #{alert.id})",
-                "source": "ALERT"
+                "source": "ALERT",
+                "status": "BLOCKED",
             })
 
-        # 2. Récupérer les règles de blocage actives (source: AUTO_SCORE, AI, MANUAL, MCP via MitigationService)
-        blocked_rules = db.query(BlockedRule).filter(BlockedRule.status == "ACTIVE").order_by(BlockedRule.created_at.desc()).all()
+        # 2. Règles de blocage (source: AUTO_SCORE, AI, MANUAL, MCP via MitigationService)
+        rules_query = db.query(BlockedRule)
+        if not include_inactive:
+            rules_query = rules_query.filter(BlockedRule.status == "ACTIVE")
+        if bounds is not None:
+            rules_query = rules_query.filter(
+                BlockedRule.created_at >= bounds.start_utc,
+                BlockedRule.created_at < bounds.end_utc,
+            )
+        blocked_rules = rules_query.order_by(BlockedRule.created_at.desc()).all()
         for rule in blocked_rules:
             # Éviter les doublons si l'IP est déjà dans les alertes
-            if not any(r["source_ip"] == rule.ip_address for r in result):
-                result.append({
-                    "id": rule.id,
-                    "source_ip": rule.ip_address,
-                    "alert_type": rule.reason or "Règle de blocage",
-                    "timestamp_block": rule.created_at.isoformat() if rule.created_at else None,
-                    "reason": f"{rule.source} - {rule.reason or 'Sans motif'}",
-                    "source": rule.source
-                })
+            if not include_inactive and any(r["source_ip"] == rule.ip_address for r in result):
+                continue
+            result.append({
+                "id": rule.id,
+                "source_ip": rule.ip_address,
+                "alert_type": rule.reason or "Règle de blocage",
+                "timestamp_block": rule.created_at.isoformat() if rule.created_at else None,
+                "reason": f"{rule.source} - {rule.reason or 'Sans motif'}",
+                "source": rule.source,
+                "status": rule.status,
+            })
 
         # Trier par timestamp décroissant
         result.sort(key=lambda x: x["timestamp_block"] or "", reverse=True)
         return result
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -60,15 +117,35 @@ async def get_banned_hosts(
 
 @router.get("/history", summary="Récupérer l'historique global des alertes")
 async def get_alerts_log_history(
-    limit: int = 100,
+    response: Response,
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    date_value: Optional[str] = Query(None, alias="date"),
+    period: Optional[str] = Query(None, max_length=20),
+    date_from: Optional[str] = Query(None, alias="from"),
+    date_to: Optional[str] = Query(None, alias="to"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("alerts.view"))
 ) -> List[Dict[str, Any]]:
     """
     Extrait l'historique permanent et formate le timestamp pour éviter le bug Invalid Date sur le client.
+    La forme de la réponse reste une liste ; la pagination est exposée via les en-têtes
+    X-Total-Count, X-Limit, X-Offset et X-Period-Start / X-Period-End / X-Timezone.
     """
+    bounds = _resolve_period_or_400(db, date_value, period, date_from, date_to)
     try:
-        history = db.query(Alert).order_by(Alert.timestamp.desc()).limit(limit).all()
+        query = db.query(Alert)
+        if bounds is not None:
+            query = query.filter(
+                Alert.timestamp >= bounds.start_utc, Alert.timestamp < bounds.end_utc
+            )
+        total = query.order_by(None).count()
+        history = (
+            query.order_by(Alert.timestamp.desc(), Alert.id.desc())
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
         result = []
         for alert in history:
             # Sécurité de formatage ISO standard (remplace l'espace par un 'T')
@@ -95,7 +172,16 @@ async def get_alerts_log_history(
                 "event_count": alert.event_count if hasattr(alert, 'event_count') else 1,
                 "timestamp": formatted_timestamp
             })
+        response.headers["X-Total-Count"] = str(int(total))
+        response.headers["X-Limit"] = str(limit)
+        response.headers["X-Offset"] = str(offset)
+        if bounds is not None:
+            response.headers["X-Period-Start"] = bounds.start_utc.isoformat()
+            response.headers["X-Period-End"] = bounds.end_utc.isoformat()
+            response.headers["X-Timezone"] = bounds.timezone
         return result
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -221,42 +307,140 @@ async def websocket_endpoint(websocket: WebSocket, db: Session = Depends(get_db)
     except WebSocketDisconnect:
         await websocket_manager.disconnect(websocket)
 
-@router.get("/stats/history", summary="Récupérer la moyenne des occurrences d'attaques par minute")
-def get_alerts_history(db: Session = Depends(get_db)):
+@router.get("/daily-stats", summary="Statistiques journalières des alertes (jour local du site)")
+def get_daily_stats(
+    date_value: Optional[str] = Query(None, alias="date"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("alerts.view")),
+) -> Dict[str, Any]:
+    """Compteurs du jour local (bornes [00:00, 24:00) dans le fuseau du site).
+
+    Définitions (D4) : critical = critique/tres_critique/critical/high ;
+    blocked = is_blocked ; pending (à traiter) = non bloquée et non validée.
     """
-    Exclut la gravité 'normal/low/info' pour cibler uniquement le trafic hostile, 
-    puis calcule la moyenne des événements minute par minute.
-    """
-    time_limit = datetime.utcnow() - timedelta(hours=3)
-    
-    results = (
+    bounds = _resolve_period_or_400(db, date_value, None, None, None, default_today=True)
+    tz = get_zone(bounds.timezone)
+    rows = (
         db.query(
-            func.strftime("%H:%M", Alert.timestamp, "localtime").label("minute_block"),
-            func.count(Alert.id).label("total_alerts"),
-            func.count(func.distinct(Alert.source_ip)).label("unique_attackers")
+            Alert.timestamp,
+            Alert.severity,
+            Alert.is_blocked,
+            Alert.validated_by_admin,
+            Alert.source_ip,
+            Alert.protocol,
+            Alert.alert_type,
         )
-        .filter(Alert.timestamp >= time_limit)
-        .filter(
-            Alert.severity.isnot(None),
-            func.lower(Alert.severity) != "normal",
-            func.lower(Alert.severity) != "low",
-            func.lower(Alert.severity) != "info"
-        )
-        .group_by("minute_block")
-        .order_by("minute_block")
+        .filter(Alert.timestamp >= bounds.start_utc, Alert.timestamp < bounds.end_utc)
         .all()
     )
-    
+    total = critical = blocked = pending = 0
+    sources: set[str] = set()
+    by_severity: Dict[str, int] = {}
+    by_protocol: Dict[str, int] = {}
+    by_type: Dict[str, int] = {}
+    by_hour = {
+        h: {"hour": f"{h:02d}:00", "hour_index": h, "total": 0, "critical": 0, "blocked": 0}
+        for h in range(24)
+    }
+    for ts, sev, is_blocked, validated, src, proto, atype in rows:
+        sev_key = (sev or "normal").strip().lower()
+        is_crit = sev_key in _CRITICAL_SEVERITIES
+        total += 1
+        if is_crit:
+            critical += 1
+        if is_blocked:
+            blocked += 1
+        if (not is_blocked) and (not validated):
+            pending += 1
+        if src:
+            sources.add(src)
+        by_severity[sev_key] = by_severity.get(sev_key, 0) + 1
+        proto_key = (proto or "UNKNOWN").upper()
+        by_protocol[proto_key] = by_protocol.get(proto_key, 0) + 1
+        type_key = atype or "Inconnu"
+        by_type[type_key] = by_type.get(type_key, 0) + 1
+        if ts is not None:
+            aware = ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts.astimezone(timezone.utc)
+            bucket = by_hour[aware.astimezone(tz).hour]
+            bucket["total"] += 1
+            if is_crit:
+                bucket["critical"] += 1
+            if is_blocked:
+                bucket["blocked"] += 1
+    return {
+        "date": bounds.date_from,
+        "timezone": bounds.timezone,
+        "period": bounds.to_dict(),
+        "total": total,
+        "critical": critical,
+        "blocked": blocked,
+        "pending": pending,
+        "unique_sources": len(sources),
+        "by_severity": by_severity,
+        "by_protocol": [
+            {"protocol": key, "count": count}
+            for key, count in sorted(by_protocol.items(), key=lambda item: (-item[1], item[0]))
+        ],
+        "by_type": [
+            {"type": key, "count": count}
+            for key, count in sorted(by_type.items(), key=lambda item: (-item[1], item[0]))[:10]
+        ],
+        "by_hour": [by_hour[h] for h in range(24)],
+    }
+
+
+@router.get("/stats/history", summary="Récupérer la moyenne des occurrences d'attaques par minute")
+def get_alerts_history(
+    date_value: Optional[str] = Query(None, alias="date"),
+    period: Optional[str] = Query(None, max_length=20),
+    date_from: Optional[str] = Query(None, alias="from"),
+    date_to: Optional[str] = Query(None, alias="to"),
+    db: Session = Depends(get_db),
+):
+    """
+    Exclut la gravité 'normal/low/info' pour cibler uniquement le trafic hostile,
+    puis calcule la moyenne des événements minute par minute.
+    Sans paramètre de période : 3 heures glissantes (comportement historique).
+    Avec période : bornes locales du site, minute affichée dans le fuseau du site.
+    """
+    bounds = _resolve_period_or_400(db, date_value, period, date_from, date_to)
+    tz_name = bounds.timezone if bounds is not None else site_timezone_name(db)
+    tz = get_zone(tz_name)
+    if bounds is not None:
+        start_utc = bounds.start_utc
+        end_utc = bounds.end_utc
+    else:
+        start_utc = datetime.utcnow() - timedelta(hours=3)
+        end_utc = None
+
+    query = db.query(Alert.timestamp, Alert.source_ip).filter(
+        Alert.timestamp >= start_utc,
+        Alert.severity.isnot(None),
+        func.lower(Alert.severity) != "normal",
+        func.lower(Alert.severity) != "low",
+        func.lower(Alert.severity) != "info",
+    )
+    if end_utc is not None:
+        query = query.filter(Alert.timestamp < end_utc)
+
+    buckets: Dict[str, Dict[str, Any]] = {}
+    for ts, src in query.all():
+        if ts is None:
+            continue
+        aware = ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts.astimezone(timezone.utc)
+        minute = aware.astimezone(tz).strftime("%H:%M")
+        entry = buckets.setdefault(minute, {"total": 0, "attackers": set()})
+        entry["total"] += 1
+        if src:
+            entry["attackers"].add(src)
+
     history = []
-    for minute_block, total_alerts, unique_attackers in results:
-        # Calcul de la moyenne des occurrences par minute d'attaque
-        moyenne = round(total_alerts / unique_attackers, 2) if unique_attackers > 0 else total_alerts
-        history.append({
-            "time": minute_block,
-            "Moyenne d'Attaques": moyenne
-        })
-        
-    return history 
+    for minute_block in sorted(buckets):
+        entry = buckets[minute_block]
+        unique_attackers = len(entry["attackers"])
+        moyenne = round(entry["total"] / unique_attackers, 2) if unique_attackers > 0 else entry["total"]
+        history.append({"time": minute_block, "Moyenne d'Attaques": moyenne})
+    return history
 
 
 # ---------------------------------------------------------------------------
@@ -297,6 +481,7 @@ def _build_alert_filters(
     since: Optional[str],
     until: Optional[str],
     q: Optional[str],
+    period_bounds: Optional[PeriodBounds] = None,
 ) -> list:
     """Valide les filtres (énumérations strictes) et retourne les conditions SQL."""
     conditions = []
@@ -357,6 +542,9 @@ def _build_alert_filters(
                 Alert.destination_ip.ilike(like),
                 Alert.alert_type.ilike(like),
             ))
+    if period_bounds is not None:
+        conditions.append(Alert.timestamp >= period_bounds.start_utc)
+        conditions.append(Alert.timestamp < period_bounds.end_utc)
     return conditions
 
 
@@ -410,11 +598,18 @@ def search_alerts(
     since: Optional[str] = Query(None),
     until: Optional[str] = Query(None),
     q: Optional[str] = Query(None, max_length=200),
+    date_value: Optional[str] = Query(None, alias="date"),
+    period: Optional[str] = Query(None, max_length=20),
+    date_from: Optional[str] = Query(None, alias="from"),
+    date_to: Optional[str] = Query(None, alias="to"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("alerts.view")),
 ) -> Dict[str, Any]:
     """Retourne {items, total, limit, offset}. Filtres validés, SQL paramétré."""
-    conditions = _build_alert_filters(ip, protocol, severity, status, alert_type, since, until, q)
+    bounds = _resolve_period_or_400(db, date_value, period, date_from, date_to)
+    conditions = _build_alert_filters(
+        ip, protocol, severity, status, alert_type, since, until, q, bounds
+    )
     try:
         base = db.query(Alert)
         if conditions:
@@ -431,6 +626,7 @@ def search_alerts(
             "total": int(total),
             "limit": limit,
             "offset": offset,
+            "period": bounds.to_dict() if bounds is not None else None,
         }
     except HTTPException:
         raise
@@ -454,6 +650,10 @@ def grouped_alerts(
     since: Optional[str] = Query(None),
     until: Optional[str] = Query(None),
     q: Optional[str] = Query(None, max_length=200),
+    date_value: Optional[str] = Query(None, alias="date"),
+    period: Optional[str] = Query(None, max_length=20),
+    date_from: Optional[str] = Query(None, alias="from"),
+    date_to: Optional[str] = Query(None, alias="to"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("alerts.view")),
 ) -> Dict[str, Any]:
@@ -464,7 +664,10 @@ def grouped_alerts(
             status_code=400,
             detail=f"Paramètre 'by' invalide (valeurs: {sorted(_ALLOWED_GROUP_BY)}).",
         )
-    conditions = _build_alert_filters(ip, protocol, severity, status, alert_type, since, until, q)
+    bounds = _resolve_period_or_400(db, date_value, period, date_from, date_to)
+    conditions = _build_alert_filters(
+        ip, protocol, severity, status, alert_type, since, until, q, bounds
+    )
     sev_rank = case(
         (Alert.severity == "tres_critique", 4),
         (Alert.severity == "critique", 3),

@@ -6,7 +6,7 @@ Statistiques temporelles pour graphiques (quotidien, hebdomadaire, mensuel, annu
 """
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, List, Optional
-from fastapi import APIRouter, Depends, Request, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func, text, select, case
 
@@ -14,6 +14,24 @@ from app.core.dependencies import get_db
 from app.core.permissions import require_permission
 from app.db.models import Alert, BlockedRule
 from app.core.engine_state import engine_state
+from app.core.time_period import PeriodError, resolve_period
+
+# Même définition que la carte Alertes : critique = critique/tres_critique/critical/high.
+_CRITICAL_SEVERITIES = ("critique", "tres_critique", "critical", "high")
+
+
+def _resolve_period_or_400(db: Session, date_value, period, date_from, date_to, default_today=False):
+    try:
+        return resolve_period(
+            db,
+            date_value=date_value,
+            period=period,
+            date_from=date_from,
+            date_to=date_to,
+            default_today=default_today,
+        )
+    except PeriodError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
@@ -21,12 +39,17 @@ router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 @router.get("/summary", summary="Résumé des compteurs du tableau de bord")
 def get_dashboard_summary(
     request: Request,
+    date_value: Optional[str] = Query(None, alias="date"),
+    period: Optional[str] = Query(None, max_length=20),
+    date_from: Optional[str] = Query(None, alias="from"),
+    date_to: Optional[str] = Query(None, alias="to"),
     db: Session = Depends(get_db),
     current_user = Depends(require_permission("alerts.view")),
 ) -> Dict[str, Any]:
     """
-    Retourne les compteurs exacts pour les 4 cartes KPI.
+    Retourne les compteurs des cartes KPI.
 
+    Champs historiques (inchangés) :
     - total_alerts     : total lignes IntrusionsAlerts (jamais somme de event_count)
     - alerts_24h       : lignes dont timestamp >= now - 24h (UTC naïf comme stocké en base)
     - blocked_active   : règles BlockedRule status = ACTIVE
@@ -34,6 +57,11 @@ def get_dashboard_summary(
     - open_incidents   : IP sources DISTINCTES avec alerte critique/tres_critique sur 24h
                          SANS règle ACTIVE pour cette IP
     - sniffer_running  : état du sniffer (app.state.engine.sniffer_running)
+
+    Champs du jour local du site (D3), période choisie par date/from/to/period
+    (par défaut : aujourd'hui dans le fuseau du site) :
+    - alerts_today, critical_today, blocked_today, pending_today,
+      open_incidents_today, period
     """
     # 1. Total alertes
     total_alerts = db.query(func.count(Alert.id)).scalar() or 0
@@ -65,6 +93,46 @@ def get_dashboard_summary(
         ~Alert.source_ip.in_(active_ips_select)
     ).scalar() or 0
 
+    # 5 bis. Compteurs de la journée locale (bornes [00:00, 24:00) fuseau site)
+    bounds = _resolve_period_or_400(
+        db, date_value, period, date_from, date_to, default_today=True
+    )
+    day_filter = (
+        Alert.timestamp >= bounds.start_utc,
+        Alert.timestamp < bounds.end_utc,
+    )
+    critical_filter = func.lower(Alert.severity).in_(list(_CRITICAL_SEVERITIES))
+    alerts_today = db.query(func.count(Alert.id)).filter(*day_filter).scalar() or 0
+    critical_today = (
+        db.query(func.count(Alert.id)).filter(*day_filter, critical_filter).scalar() or 0
+    )
+    blocked_today = (
+        db.query(func.count(Alert.id))
+        .filter(*day_filter, Alert.is_blocked == True)  # noqa: E712
+        .scalar()
+        or 0
+    )
+    pending_today = (
+        db.query(func.count(Alert.id))
+        .filter(
+            *day_filter,
+            Alert.is_blocked == False,  # noqa: E712
+            Alert.validated_by_admin == False,  # noqa: E712
+        )
+        .scalar()
+        or 0
+    )
+    open_incidents_today = (
+        db.query(func.count(func.distinct(Alert.source_ip)))
+        .filter(
+            *day_filter,
+            critical_filter,
+            ~Alert.source_ip.in_(active_ips_select),
+        )
+        .scalar()
+        or 0
+    )
+
     # 6. État du sniffer
     engine_ctl = getattr(request.app.state, "engine", None)
     sniffer_running = bool(engine_ctl and engine_ctl.sniffer_running)
@@ -76,6 +144,12 @@ def get_dashboard_summary(
         "blocked_pending": blocked_pending,
         "open_incidents": open_incidents,
         "sniffer_running": sniffer_running,
+        "alerts_today": alerts_today,
+        "critical_today": critical_today,
+        "blocked_today": blocked_today,
+        "pending_today": pending_today,
+        "open_incidents_today": open_incidents_today,
+        "period": bounds.to_dict(),
     }
 
 
