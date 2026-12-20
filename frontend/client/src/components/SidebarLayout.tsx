@@ -55,6 +55,7 @@ type Tab =
   | "assets"
   | "settings"
   | "profile"
+  | "interface"
   | "analysts"
   | "account"
   | "nodes";
@@ -758,7 +759,7 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
                 </div>
               )
             ) : currentTab === "interface" ? (
-              <NetworkInterfaceCard liveIface={current?.name ?? undefined} />
+              <NetworkInterfaceCard />
             ) : currentTab === "account" ? (
               <Account />
             ) : currentTab === "settings" ? (
