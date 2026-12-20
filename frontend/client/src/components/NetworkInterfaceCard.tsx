@@ -1,7 +1,7 @@
 import {useState, useEffect, useRef} from 'react';
 import { Panel } from '@/components/dashboard/Panel';
 import { Button } from '@/components/ui/button';
-import { useToast } from '@/hooks/useToast';
+import { toast } from 'sonner';
 import Config from '@/config';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -18,7 +18,7 @@ interface NetworkInterfaceCardProps {
 
 export default function NetworkInterfaceCard({ liveIface }: NetworkInterfaceCardProps) {
   const { role } = useAuth();
-  const toast = useToast();
+  const notify = { error: (m: string) => toast.error(m), success: (m: string) => toast.success(m), info: (m: string) => toast.info(m) };
   const [interfaces, setInterfaces] = useState<IfaceInfo[]>([]);
   const [current, setCurrent] = useState<string | null>(null);
   const [selected, setSelected] = useState<string>('');
@@ -50,7 +50,7 @@ export default function NetworkInterfaceCard({ liveIface }: NetworkInterfaceCard
       } catch (e: any) {
         if (e.name !== 'AbortError') {
           if (e?.status === 401 || e?.message?.includes('401')) {
-            toast.error('Session expirée. Rechargez la page.');
+            notify.error('Session expirée. Rechargez la page.');
           } else {
             setError('Impossible de charger les interfaces.');
           }
@@ -88,13 +88,13 @@ export default function NetworkInterfaceCard({ liveIface }: NetworkInterfaceCard
       const data = await res.json();
       if (!res.ok) {
         setError(data.detail ?? 'Échec de la sélection.');
-        toast.error(data.detail ?? 'Échec de la sélection.');
+        notify.error(data.detail ?? 'Échec de la sélection.');
         return;
       }
-      toast.success(data.new ? `Interface changée : ${data.new}` : 'Interface sélectionnée.');
+      notify.success(data.new ? `Interface changée : ${data.new}` : 'Interface sélectionnée.');
       setCurrent(data.new ?? selected);
     } catch (e: any) {
-      toast.error('Impossible d appliquer la sélection.');
+      notify.error('Impossible d appliquer la sélection.');
       setError('Erreur de réseau.');
     } finally {
       setSaving(false);
