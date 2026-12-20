@@ -6,6 +6,7 @@ import { TrafficAttackChart } from "./TrafficAttackChart";
 import { AlertFeed } from "./AlertFeed";
 import { AlertChartViews } from "./alerts/AlertChartViews";
 import { EngineHealthPanel } from "./dashboard/EngineHealthPanel";
+import { DailyActivityPanel } from "./dashboard/DailyActivityPanel";
 import { RecentAlertsPanel } from "./dashboard/RecentAlertsPanel";
 import { AIPanel } from "./dashboard/AIPanel";
 import { NetworkTrafficView } from "./dashboard/NetworkTrafficView";
@@ -140,6 +141,7 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
   const [isMonitoring, setIsMonitoring] = useState<boolean>(false);
   const [engineBusy, setEngineBusy] = useState<boolean>(false);
   const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [summaryTick, setSummaryTick] = useState(0);
   const [stats, setStats] = useState<SnifferStats>({
     pps: 0,
     network_load: "0 Mbps",
@@ -398,7 +400,13 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
           blocked_pending: data.blocked_pending,
           active_critical: data.open_incidents ?? prev.active_critical,
           sniffer_running: data.sniffer_running,
+          alerts_today: data.alerts_today,
+          critical_today: data.critical_today,
+          blocked_today: data.blocked_today,
+          pending_today: data.pending_today,
+          open_incidents_today: data.open_incidents_today,
         }));
+        setSummaryTick((value) => value + 1);
       }
     } catch (error) {
       console.error("Échec fetchSummary:", error);
@@ -804,6 +812,9 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
 
                 {/* GRILLE DES COMPOSANTS KPI CARD */}
                 <MetricCardsGrid stats={stats} wsConnected={wsConnected} />
+
+                {/* GRAPHIQUES DU JOUR LOCAL DU SITE */}
+                <DailyActivityPanel refreshKey={summaryTick} />
 
                 {/* ANALYSE DES ALERTES : cinq lectures sur les alertes réelles */}
                 <AlertChartViews alerts={alerts} />

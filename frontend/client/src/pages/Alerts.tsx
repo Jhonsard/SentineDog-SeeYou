@@ -45,6 +45,7 @@ import { AlertSummaryBar } from "@/components/alerts/AlertSummaryBar";
 import { useAlertsQuery } from "@/hooks/useAlertsQuery";
 import { useLiveAlertBuffer } from "@/hooks/useLiveAlertBuffer";
 import { useAuth } from "@/contexts/AuthContext";
+import { useSite } from "@/contexts/SiteContext";
 import { API_ENDPOINTS } from "@/config";
 
 type AlertStatus = "À traiter" | "Validée" | "Bloquée";
@@ -88,6 +89,23 @@ function formatDate(value?: string) {
     second: "2-digit",
     timeZoneName: "short",
   });
+}
+
+/** Date locale AAAA-MM-JJ d'un horodatage dans le fuseau du site. */
+function dateKeyInZone(value: string | undefined, timeZone: string): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(date);
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
 }
 
 /** datetime-local est en heure locale ; l'API attend de l'UTC ISO 8601. */
@@ -250,6 +268,57 @@ interface AlertsProps {
 
 export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
   const { token } = useAuth();
+  const { today, timezone } = useSite();
+
+  // --- Date de la page : jour local du site (D9) ---
+  const [selectedDate, setSelectedDate] = useState<string>(today);
+  const previousTodayRef = useRef<string>(today);
+  useEffect(() => {
+    if (previousTodayRef.current !== today) {
+      // Passage à minuit : si l'utilisateur suivait « aujourd'hui », on bascule.
+      if (selectedDate === previousTodayRef.current) setSelectedDate(today);
+      previousTodayRef.current = today;
+    }
+  }, [today, selectedDate]);
+  const isToday = selectedDate === today;
+
+  // --- Sections repliables ---
+  const [filtersOpen, setFiltersOpen] = useState(true);
+  const [ipSectionOpen, setIpSectionOpen] = useState(false);
+
+  // --- Statistiques serveur de la journée sélectionnée (D4) ---
+  const [dailyStats, setDailyStats] = useState<{
+    date: string;
+    total: number;
+    critical: number;
+    blocked: number;
+    pending: number;
+  } | null>(null);
+
+  const fetchDailyStats = useCallback(async () => {
+    if (!token) return;
+    try {
+      const res = await fetch(
+        `${API_ENDPOINTS.ALERTS.DAILY_STATS}?date=${encodeURIComponent(selectedDate)}`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      setDailyStats({
+        date: data.date ?? selectedDate,
+        total: Number(data.total ?? 0),
+        critical: Number(data.critical ?? 0),
+        blocked: Number(data.blocked ?? 0),
+        pending: Number(data.pending ?? 0),
+      });
+    } catch {
+      // Statistiques indisponibles : repli sur les compteurs locaux.
+    }
+  }, [token, selectedDate]);
+
+  useEffect(() => {
+    void fetchDailyStats();
+  }, [fetchDailyStats]);
 
   // --- État local des filtres ---
   const [qInput, setQInput] = useState("");
@@ -278,15 +347,24 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
     return () => clearTimeout(timer);
   }, [qInput]);
 
-  // --- Buffer temps réel ---
-  const liveBuffer = useLiveAlertBuffer(alerts);
-  const [frozenAlerts, setFrozenAlerts] = useState<Alert[]>(alerts);
+  // --- Buffer temps réel (ignoré en affichage hors « aujourd'hui » ; les
+  // alertes restent stockées côté serveur et réapparaissent au retour) ---
+  const liveSourceAlerts = isToday ? alerts : [];
+  const liveBuffer = useLiveAlertBuffer(liveSourceAlerts);
+  const [frozenAlerts, setFrozenAlerts] = useState<Alert[]>(liveSourceAlerts);
   useEffect(() => {
     if (!liveBuffer.isPaused) {
-      setFrozenAlerts(alerts);
+      setFrozenAlerts(liveSourceAlerts);
     }
-  }, [alerts, liveBuffer.isPaused]);
-  const sourceAlerts = liveBuffer.isPaused ? frozenAlerts : alerts;
+  }, [liveSourceAlerts, liveBuffer.isPaused]);
+  const sourceAlerts = liveBuffer.isPaused ? frozenAlerts : liveSourceAlerts;
+
+  // Rafraîchir les compteurs serveur quand de nouvelles alertes arrivent (jour courant).
+  useEffect(() => {
+    if (!token || !isToday) return;
+    const timer = setTimeout(() => void fetchDailyStats(), 900);
+    return () => clearTimeout(timer);
+  }, [alerts, token, isToday, fetchDailyStats]);
 
   // --- Paramètres API communs ---
   const severityForApi =
@@ -306,6 +384,7 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
       status: status !== "all" ? STATUS_TO_API[status] : undefined,
       since: sinceUtc,
       until: untilUtc,
+      date: selectedDate,
     }),
     [
       page,
@@ -317,6 +396,7 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
       status,
       sinceUtc,
       untilUtc,
+      selectedDate,
     ],
   );
 
@@ -341,6 +421,7 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
       status: status !== "all" ? STATUS_TO_API[status] : undefined,
       since: sinceUtc,
       until: untilUtc,
+      date: selectedDate,
     }),
     [
       groupBy,
@@ -353,6 +434,7 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
       status,
       sinceUtc,
       untilUtc,
+      selectedDate,
     ],
   );
 
@@ -409,6 +491,8 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
         !since || (alert.timestamp && new Date(alert.timestamp) >= new Date(since));
       const matchesUntil =
         !until || (alert.timestamp && new Date(alert.timestamp) <= new Date(until));
+      const matchesDate =
+        dateKeyInZone(alert.timestamp, timezone) === selectedDate;
       return (
         matchesQuery &&
         matchesIp &&
@@ -416,10 +500,11 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
         matchesSeverity &&
         matchesStatus &&
         matchesSince &&
-        matchesUntil
+        matchesUntil &&
+        matchesDate
       );
     });
-  }, [localEnriched, debouncedQ, ipFilter, protocol, severity, status, since, until]);
+  }, [localEnriched, debouncedQ, ipFilter, protocol, severity, status, since, until, selectedDate, timezone]);
 
   // --- Vue détaillée : serveur si disponible, sinon repli local ---
   const detailedDegraded = !token || Boolean(searchError) || !serverFilterSupported;
@@ -450,7 +535,7 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
 
   useEffect(() => {
     setPage(1);
-  }, [debouncedQ, ipFilter, protocol, severity, status, since, until, viewMode, pageSize]);
+  }, [debouncedQ, ipFilter, protocol, severity, status, since, until, viewMode, pageSize, selectedDate]);
 
   useEffect(() => {
     if (page > pageCount) setPage(pageCount);
@@ -467,14 +552,20 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
     return () => window.removeEventListener("keydown", closeDetail);
   }, []);
 
-  // --- Compteurs des cartes / filtres (sur les alertes locales) ---
-  const total = localEnriched.length;
-  const criticalCount = localEnriched.filter((item) => item.level === "critique").length;
-  const blockedCount = localEnriched.filter((item) => item.status === "Bloquée").length;
+  // --- Compteurs des cartes : définitions D4 calculées côté serveur ---
+  const localTotal = localEnriched.length;
+  const localCritical = localEnriched.filter((item) => item.level === "critique").length;
+  const localBlocked = localEnriched.filter((item) => item.status === "Bloquée").length;
+  const localPending = localEnriched.filter((item) => item.status === "À traiter").length;
+  const statsForDay = dailyStats?.date === selectedDate ? dailyStats : null;
+  const total = statsForDay ? statsForDay.total : localTotal;
+  const criticalCount = statsForDay ? statsForDay.critical : localCritical;
+  const blockedCount = statsForDay ? statsForDay.blocked : localBlocked;
+  const pendingCount = statsForDay ? statsForDay.pending : localPending;
   const validatedCount = localEnriched.filter((item) => item.status === "Validée").length;
-  const pendingCount = localEnriched.filter((item) => item.status === "À traiter").length;
 
   const filtersActive =
+    selectedDate !== today ||
     qInput.trim() !== "" ||
     debouncedQ.trim() !== "" ||
     ipFilter.trim() !== "" ||
@@ -485,6 +576,7 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
     until !== "";
 
   const resetFilters = () => {
+    setSelectedDate(today);
     setQInput("");
     setDebouncedQ("");
     setIpFilter("");
@@ -498,6 +590,12 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
 
   const activeFilters = useMemo(() => {
     const list: Array<{ label: string; onRemove: () => void }> = [];
+    if (selectedDate !== today) {
+      list.push({
+        label: `Jour : ${selectedDate}`,
+        onRemove: () => setSelectedDate(today),
+      });
+    }
     if (debouncedQ.trim()) {
       list.push({
         label: `Recherche : "${debouncedQ.trim()}"`,
@@ -529,7 +627,7 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
       list.push({ label: `Jusqu'à : ${until.replace("T", " ")}`, onRemove: () => setUntil("") });
     }
     return list;
-  }, [debouncedQ, ipFilter, protocol, severity, status, since, until]);
+  }, [debouncedQ, ipFilter, protocol, severity, status, since, until, selectedDate, today]);
 
   // --- Export CSV (ce qui est affiché ; en vue groupée : alertes locales filtrées) ---
   const csvRows: EnrichedAlert[] = isDetailedView ? detailedVisible : filtered;
@@ -629,7 +727,7 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
       }
       setIpDetailsLoading(true);
       try {
-        const url = `${API_ENDPOINTS.ALERTS.SEARCH}?ip=${encodeURIComponent(expandedIp)}&limit=${IP_DETAILS_PAGE_SIZE}&offset=${(ipDetailsPage - 1) * IP_DETAILS_PAGE_SIZE}`;
+        const url = `${API_ENDPOINTS.ALERTS.SEARCH}?ip=${encodeURIComponent(expandedIp)}&limit=${IP_DETAILS_PAGE_SIZE}&offset=${(ipDetailsPage - 1) * IP_DETAILS_PAGE_SIZE}&date=${encodeURIComponent(selectedDate)}`;
         const response = await fetch(url, {
           headers: { Authorization: `Bearer ${token}` },
           signal: controller.signal,
@@ -653,7 +751,7 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
       active = false;
       controller.abort();
     };
-  }, [expandedIp, ipDetailsPage, token, sourceAlerts]);
+  }, [expandedIp, ipDetailsPage, token, sourceAlerts, selectedDate]);
 
   const handleToggleIpExpand = useCallback((ip: string | null) => {
     setExpandedIp(ip);
@@ -671,9 +769,10 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
 
   const handleResume = useCallback(() => {
     liveBuffer.resume();
-    setFrozenAlerts(alerts);
+    setFrozenAlerts(liveSourceAlerts);
     refetchCurrent();
-  }, [liveBuffer, alerts, refetchCurrent]);
+    void fetchDailyStats();
+  }, [liveBuffer, liveSourceAlerts, refetchCurrent, fetchDailyStats]);
 
   const handleTogglePause = useCallback(() => {
     if (liveBuffer.isPaused) {
@@ -709,15 +808,43 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
             Analysez, qualifiez et traitez les événements détectés par Snort.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={exportCsv}
-          disabled={csvRows.length === 0}
-          className="inline-flex items-center gap-2 self-start rounded-[4px] border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-60 sm:self-auto"
-        >
-          <Download className="h-4 w-4" aria-hidden="true" />
-          Exporter CSV
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <div className="flex items-center gap-1.5 rounded-[4px] border border-border bg-background px-2 py-1.5 text-[11px] text-muted-foreground">
+            <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+            <label className="flex items-center gap-1.5 font-semibold">
+              Jour
+              <input
+                type="date"
+                value={selectedDate}
+                max={today}
+                onChange={(event) =>
+                  setSelectedDate(event.target.value || today)
+                }
+                aria-label="Choisir le jour affiché"
+                className="rounded-sm border border-input bg-background px-1.5 py-0.5 text-[11px] font-normal text-foreground"
+              />
+            </label>
+            <span className="hidden sm:inline">({timezone})</span>
+          </div>
+          {!isToday && (
+            <button
+              type="button"
+              onClick={() => setSelectedDate(today)}
+              className="rounded-[4px] border border-border bg-background px-2 py-1.5 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted"
+            >
+              Aujourd&apos;hui
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={exportCsv}
+            disabled={csvRows.length === 0}
+            className="inline-flex items-center gap-2 rounded-[4px] border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-60"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            Exporter CSV
+          </button>
+        </div>
       </div>
 
       {/* Cartes de synthèse */}
@@ -725,30 +852,32 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
         <SummaryCard
           icon={<Bell className="h-4 w-4" aria-hidden="true" />}
           label="Alertes totales"
-          value={serverDetailedOk && searchData && isDetailedView ? searchData.total : total}
+          value={total}
           note={
-            serverDetailedOk && isDetailedView && searchData
-              ? "Total base de données"
-              : "Historique + flux temps réel"
+            statsForDay
+              ? isToday
+                ? `Jour en cours · ${timezone}`
+                : `Journée du ${selectedDate}`
+              : "Historique + flux temps réel (local)"
           }
         />
         <SummaryCard
           icon={<ShieldAlert className="h-4 w-4" aria-hidden="true" />}
           label="Critiques"
           value={criticalCount}
-          note="Sévérité normalisée"
+          note="Sévérité normalisée (serveur)"
         />
         <SummaryCard
           icon={<ShieldX className="h-4 w-4" aria-hidden="true" />}
           label="Bloquées"
           value={blockedCount}
-          note="Règle pare-feu active"
+          note="is_blocked = vrai (serveur)"
         />
         <SummaryCard
           icon={<Clock className="h-4 w-4" aria-hidden="true" />}
           label="À traiter"
           value={pendingCount}
-          note="En attente de décision"
+          note="Non bloquée et non validée"
         />
       </div>
 
@@ -763,6 +892,15 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
           onTogglePause={handleTogglePause}
           onResume={handleResume}
         />
+
+        {!isToday && (
+          <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-[11px] text-foreground">
+            Consultation de l&apos;historique du{" "}
+            <span className="font-data-mono">{selectedDate}</span>. Le flux
+            temps réel est ignoré à l&apos;affichage ; les alertes restent
+            enregistrées et réapparaissent au retour sur Aujourd&apos;hui.
+          </div>
+        )}
 
         {/* Indicateur de mode dégradé / données partielles */}
         {degraded && (
@@ -809,8 +947,39 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
             <AlertViewSwitcher value={viewMode} onChange={setViewMode} />
           </div>
 
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setFiltersOpen((value) => !value)}
+              aria-expanded={filtersOpen}
+              className="inline-flex items-center gap-1 rounded-sm border border-border bg-background px-2 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted"
+            >
+              {filtersOpen ? (
+                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              Recherches et filtres
+            </button>
+            <button
+              type="button"
+              onClick={() => setIpSectionOpen((value) => !value)}
+              aria-expanded={ipSectionOpen}
+              className="inline-flex items-center gap-1 rounded-sm border border-border bg-background px-2 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted"
+            >
+              {ipSectionOpen ? (
+                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              Filtre IP{ipFilter.trim() ? ` : ${ipFilter.trim()}` : ""}
+            </button>
+          </div>
+
+          {filtersOpen && (
           <div className="flex min-w-0 flex-col gap-2 xl:flex-row xl:flex-wrap xl:items-center xl:gap-3">
             {/* Filtre IP */}
+            {ipSectionOpen && (
             <label className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
               IP
               <input
@@ -822,6 +991,7 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
                 className="w-32 rounded-sm border border-input bg-background px-2 py-1 font-data-mono text-[11px] font-normal text-foreground"
               />
             </label>
+            )}
 
             {/* Filtre protocole */}
             <label className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
@@ -916,6 +1086,7 @@ export default function Alerts({ alerts, onValidateBlock }: AlertsProps) {
               </button>
             )}
           </div>
+          )}
 
           {/* Pastilles des filtres actifs */}
           {activeFilters.length > 0 && (

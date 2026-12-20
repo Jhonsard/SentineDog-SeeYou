@@ -11,6 +11,11 @@ interface MetricCardsGridProps {
     alerts_24h?: number;
     blocked_pending?: number;
     sniffer_running?: boolean;
+    alerts_today?: number;
+    critical_today?: number;
+    blocked_today?: number;
+    pending_today?: number;
+    open_incidents_today?: number;
   };
   /** État du flux temps réel, utilisé pour la carte « Capteurs actifs ». */
   wsConnected?: boolean;
@@ -31,25 +36,23 @@ const MetricCardsGrid: React.FC<MetricCardsGridProps> = ({
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 min-[1100px]:grid-cols-4">
       <KpiCard
         label="Alertes détectées"
-        value={stats.total_alerts.toLocaleString("fr-FR")}
+        value={(stats.alerts_today ?? stats.total_alerts).toLocaleString("fr-FR")}
         icon={<Activity className="h-4 w-4" aria-hidden="true" />}
-        footnote={stats.alerts_24h !== undefined
-          ? `${stats.alerts_24h.toLocaleString("fr-FR")} sur les dernières 24 h`
-          : "Depuis le début de la session"}
+        footnote={`Jour local · Total en base : ${stats.total_alerts.toLocaleString("fr-FR")}`}
       />
       <KpiCard
         label="Menaces bloquées"
-        value={stats.blocked_hosts.toLocaleString("fr-FR")}
+        value={(stats.blocked_today ?? stats.blocked_hosts).toLocaleString("fr-FR")}
         icon={<ShieldX className="h-4 w-4" aria-hidden="true" />}
         footnote={stats.blocked_pending !== undefined
-          ? `Règles actives · ${stats.blocked_pending} en attente`
-          : "Netfilter actif"}
+          ? `Jour local · Règles actives : ${stats.blocked_hosts.toLocaleString("fr-FR")} · ${stats.blocked_pending} en attente`
+          : "Jour local · Netfilter actif"}
       />
       <KpiCard
         label="Incidents ouverts"
-        value={stats.active_critical.toLocaleString("fr-FR")}
+        value={(stats.open_incidents_today ?? stats.active_critical).toLocaleString("fr-FR")}
         icon={<Eye className="h-4 w-4" aria-hidden="true" />}
-        footnote="IP critiques non bloquées (24 h)"
+        footnote={`Jour local · ${(stats.critical_today ?? 0).toLocaleString("fr-FR")} critiques · ${(stats.pending_today ?? 0).toLocaleString("fr-FR")} à traiter`}
       />
       <KpiCard
         label="Capteurs actifs"

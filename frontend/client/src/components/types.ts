@@ -34,6 +34,12 @@ export interface SnifferStats {
   alerts_24h?: number;
   blocked_pending?: number;
   sniffer_running?: boolean;
+  // Compteurs du jour local du site (D3)
+  alerts_today?: number;
+  critical_today?: number;
+  blocked_today?: number;
+  pending_today?: number;
+  open_incidents_today?: number;
 }
 
 // --- Types pour la recherche et le groupement d'alertes (Chantier Alertes) ---
@@ -49,6 +55,11 @@ export interface AlertSearchParams {
   since?: string;
   until?: string;
   q?: string;
+  /** Jour local du site (AAAA-MM-JJ) ou paramètres de période */
+  date?: string;
+  period?: string;
+  from?: string;
+  to?: string;
 }
 
 export interface AlertSearchResponse {
