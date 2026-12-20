@@ -75,14 +75,51 @@ class EngineController:
         engine_state.set_processor_running(True)
         logger.info("Processeur de paquets démarré.")
 
+
+    def _live_task(self) -> Optional[asyncio.Task]:
+        """Renvoie la tâche de capture réellement en cours, ou None."""
+        internal = getattr(self.sniffer, "_sniff_task", None)
+        if internal is not None and not internal.done():
+            self._sniffer_task = internal
+            engine_state.set_sniffer_running(True)
+            return internal
+        return None
+
+    async def _ensure_sniffer_task(self) -> bool:
+        """Assure qu'une tâche de capture est en cours, même si la première a échoué.
+
+        Retourne true si la capture est en cours après l'appel.
+        """
+        if self._live_task() is not None:
+            return True
+
+        if self._live_task() is not None:
+            return True
+
+        self.sniffer.interface = settings.NETWORK_INTERFACE
+        if not validate_iface(self.sniffer.interface):
+            logger.warning(
+                "L'interface %s n'est pas utilisable : capture non armée.",
+                self.sniffer.interface,
+            )
+            return False
+
+        self._sniffer_task = asyncio.create_task(self.sniffer.start_capture())
+        engine_state.set_sniffer_running(True)
+        logger.warning(
+            "Capture relancée sur l'interface %s.",
+            self.sniffer.interface,
+        )
+        return True
+
     async def start_sniffer(self) -> Dict[str, Any]:
         """Arme la capture réseau sur l'interface actuellement configurée.
 
         Idempotent : ne fait rien si déjà actif.
         """
         await self.start_processor()
-        if self.sniffer_running:
-            return {"started": False, "reason": "already_running", **self.status()}
+        if not await self._ensure_sniffer_task():
+            return {"started": False, "reason": "interface_unavailable", **self.status()}
 
         # Actualisation immédiate de la valeur live avant arme.
         self.sniffer.interface = settings.NETWORK_INTERFACE
@@ -106,6 +143,7 @@ class EngineController:
             self.sniffer.interface,
         )
         return {"started": True, **self.status()}
+
 
     async def stop_sniffer(self) -> Dict[str, Any]:
         """Désarme la capture réseau sans arrêter le processeur."""

@@ -143,7 +143,7 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
   const [summaryTick, setSummaryTick] = useState(0);
   const [stats, setStats] = useState<SnifferStats>({
     pps: 0,
-    network_load: "0 Mbps",
+    network_load: "—",
     checksum_errors: 0,
     total_alerts: 0,
     active_critical: 0,
@@ -369,8 +369,9 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
         setIsMonitoring(Boolean(data.sniffer_running));
         setStats((prev) => ({
           ...prev,
-          network_load: `${data.queue?.utilization_pct ?? 0}% file`,
-          checksum_errors: data.queue?.dropped_packets ?? 0,
+          pps: data?.queue?.packets_per_sec ?? prev.pps,
+          network_load: `${data?.queue?.utilization_pct ?? 0}% file`,
+          checksum_errors: data?.queue?.dropped_packets ?? 0,
         }));
       }
     } catch (error) {

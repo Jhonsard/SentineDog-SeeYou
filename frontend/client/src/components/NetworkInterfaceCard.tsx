@@ -41,7 +41,9 @@ export default function NetworkInterfaceCard({ liveIface }: NetworkInterfaceCard
           signal: controller.signal,
         });
         if (!res.ok) {
-          throw new Error(await res.text());
+          throw new Error(
+            `Interface : impossible de charger (${res.status}).`,
+          );
         }
         const data = await res.json();
         setInterfaces(data.interfaces ?? []);
@@ -49,7 +51,7 @@ export default function NetworkInterfaceCard({ liveIface }: NetworkInterfaceCard
         setSelected(data.current ?? '');
       } catch (e: any) {
         if (e.name !== 'AbortError') {
-          if (e?.status === 401 || e?.message?.includes('401')) {
+          if (String(e?.message ?? '').includes('401')) {
             notify.error('Session expirée. Rechargez la page.');
           } else {
             setError('Impossible de charger les interfaces.');
