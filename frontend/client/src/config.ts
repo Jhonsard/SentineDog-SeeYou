@@ -22,6 +22,8 @@ export const API_ENDPOINTS = {
   },
   ALERTS: {
     HISTORY: `${API_BASE_URL}/api/${API_VERSION}/alerts/history`,
+    SEARCH: `${API_BASE_URL}/api/${API_VERSION}/alerts/search`,
+    GROUPED: `${API_BASE_URL}/api/${API_VERSION}/alerts/grouped`,
     BANNED_HOSTS: `${API_BASE_URL}/api/${API_VERSION}/alerts/banned-hosts`,
     VALIDATE_BLOCK: (alertId: number) =>
       `${API_BASE_URL}/api/${API_VERSION}/alerts/${alertId}/validate-block`,
@@ -75,6 +77,9 @@ export const API_ENDPOINTS = {
   },
   DASHBOARD: {
     SUMMARY: `${API_BASE_URL}/api/${API_VERSION}/dashboard/summary`,
+    TIMELINE: `${API_BASE_URL}/api/${API_VERSION}/dashboard/stats/timeline`,
+    THREATS: `${API_BASE_URL}/api/${API_VERSION}/dashboard/stats/threats`,
+    REPORT: `${API_BASE_URL}/api/${API_VERSION}/dashboard/stats/report`,
   },
   WEBSOCKET: {
     ALERTS: (() => {

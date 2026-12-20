@@ -35,3 +35,56 @@ export interface SnifferStats {
   blocked_pending?: number;
   sniffer_running?: boolean;
 }
+
+// --- Types pour la recherche et le groupement d'alertes (Chantier Alertes) ---
+
+export interface AlertSearchParams {
+  limit?: number;
+  offset?: number;
+  ip?: string;
+  protocol?: string;
+  severity?: string;
+  status?: string;
+  alert_type?: string;
+  since?: string;
+  until?: string;
+  q?: string;
+}
+
+export interface AlertSearchResponse {
+  items: Alert[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export type GroupBy = "ip" | "protocol" | "severity" | "type";
+
+export interface GroupedAlertsParams extends AlertSearchParams {
+  by: GroupBy;
+}
+
+export interface IPGroup {
+  source_ip: string;
+  count: number;
+  protocols: Record<string, number>;
+  max_severity: string;
+  first_seen: string;
+  last_seen: string;
+  blocked: boolean;
+  pending: boolean;
+}
+
+export interface GenericGroup {
+  key: string;
+  count: number;
+  max_severity: string;
+  first_seen: string;
+  last_seen: string;
+}
+
+export interface GroupedAlertsResponse {
+  groups: (IPGroup | GenericGroup)[];
+  total_groups: number;
+  total_alerts: number;
+}
