@@ -10,53 +10,69 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldSeparator,
 } from "@/components/ui/field";
 import { useAuth } from "@/contexts/AuthContext";
 import { API_ENDPOINTS } from "@/config";
-import { GithubMark } from "./github-mark";
+
+export type AuthSpace = "admin" | "analyst";
 
 interface LoginFormProps extends React.ComponentProps<"form"> {
-  onSwitchToSignup: () => void;
-  onForgotPassword: () => void;
+  /** Espace d'authentification : administrateur (e-mail) ou analyste (nom d'utilisateur). */
+  space?: AuthSpace;
+  onForgotPassword?: () => void;
+  onRequestAccess?: () => void;
 }
 
 export function LoginForm({
   className,
-  onSwitchToSignup,
+  space = "admin",
   onForgotPassword,
+  onRequestAccess,
   ...props
 }: LoginFormProps) {
   const { login } = useAuth();
-  const [username, setUsername] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isAdmin = space === "admin";
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
     setIsLoading(true);
 
-    // L'API de token est en OAuth2 : le champ attendu s'appelle `username`.
+    // Le point d'entrée reste POST /auth/token (OAuth2 form) ; `space` choisit le rôle exigé.
     const formData = new URLSearchParams();
-    formData.append("username", username);
+    formData.append("username", identifier.trim());
     formData.append("password", password);
 
     try {
-      const response = await fetch(API_ENDPOINTS.AUTH.TOKEN, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: formData.toString(),
-      });
+      const response = await fetch(
+        `${API_ENDPOINTS.AUTH.TOKEN}?space=${space}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: formData.toString(),
+        },
+      );
 
       const data = await response.json().catch(() => ({}));
 
       if (response.ok && data.access_token) {
         login(data.access_token);
-        toast.success("Connexion réussie. Session opérateur ouverte.");
+        toast.success(
+          isAdmin
+            ? "Connexion administrateur réussie."
+            : "Connexion analyste réussie.",
+        );
       } else {
-        const message = data.detail || "Identifiant ou mot de passe invalide.";
+        const message =
+          typeof data.detail === "string"
+            ? data.detail
+            : isAdmin
+              ? "Identifiant ou mot de passe incorrect."
+              : "Nom d'utilisateur ou mot de passe incorrect.";
         setError(message);
         toast.error(message);
       }
@@ -78,25 +94,27 @@ export function LoginForm({
       <FieldGroup>
         <div className="flex flex-col items-center gap-1 text-center">
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-            Connexion à votre compte
+            {isAdmin ? "Connexion administrateur" : "Connexion analyste"}
           </h1>
           <p className="text-sm text-balance text-muted-foreground">
-            Saisissez vos identifiants pour accéder à la console.
+            {isAdmin
+              ? "Saisissez votre adresse e-mail et votre mot de passe."
+              : "Saisissez votre nom d'utilisateur et votre mot de passe."}
           </p>
         </div>
 
         <Field>
-          <FieldLabel htmlFor="login-username">
-            Identifiant ou e-mail
+          <FieldLabel htmlFor={isAdmin ? "login-email" : "login-username"}>
+            {isAdmin ? "E-mail" : "Nom d'utilisateur"}
           </FieldLabel>
           <Input
-            id="login-username"
+            id={isAdmin ? "login-email" : "login-username"}
             name="username"
-            type="text"
+            type={isAdmin ? "email" : "text"}
             autoComplete="username"
-            placeholder="operateur ou m@exemple.com"
-            value={username}
-            onChange={(event) => setUsername(event.target.value)}
+            placeholder={isAdmin ? "admin@exemple.com" : "nom.analyste"}
+            value={identifier}
+            onChange={(event) => setIdentifier(event.target.value)}
             required
           />
         </Field>
@@ -104,13 +122,15 @@ export function LoginForm({
         <Field>
           <div className="flex items-center">
             <FieldLabel htmlFor="login-password">Mot de passe</FieldLabel>
-            <button
-              type="button"
-              onClick={onForgotPassword}
-              className="ml-auto text-sm text-foreground underline underline-offset-4"
-            >
-              Mot de passe oublié ?
-            </button>
+            {isAdmin && onForgotPassword && (
+              <button
+                type="button"
+                onClick={onForgotPassword}
+                className="ml-auto text-sm text-foreground underline underline-offset-4"
+              >
+                Mot de passe oublié ?
+              </button>
+            )}
           </div>
           <PasswordInput
             id="login-password"
@@ -128,40 +148,18 @@ export function LoginForm({
           <Button type="submit" className="w-full" disabled={isLoading}>
             {isLoading ? "Connexion..." : "Se connecter"}
           </Button>
-        </Field>
-
-        <FieldSeparator className="[&_[data-slot=field-separator-content]]:bg-card">
-          Ou continuer avec
-        </FieldSeparator>
-
-        <Field>
-          <Button
-            variant="outline"
-            type="button"
-            className="w-full"
-            disabled
-            title="Bientôt disponible"
-            aria-describedby="login-github-note"
-          >
-            <GithubMark className="size-4" />
-            Se connecter avec GitHub
-          </Button>
-          <FieldDescription
-            id="login-github-note"
-            className="text-center text-xs"
-          >
-            La connexion GitHub sera disponible prochainement.
-          </FieldDescription>
-          <FieldDescription className="text-center">
-            Pas encore de compte ?{" "}
-            <button
-              type="button"
-              onClick={onSwitchToSignup}
-              className="font-medium text-foreground underline underline-offset-4"
-            >
-              Créer un compte
-            </button>
-          </FieldDescription>
+          {!isAdmin && onRequestAccess && (
+            <FieldDescription className="text-center">
+              Pas encore de compte analyste ?{" "}
+              <button
+                type="button"
+                onClick={onRequestAccess}
+                className="font-medium text-foreground underline underline-offset-4"
+              >
+                Demander un accès
+              </button>
+            </FieldDescription>
+          )}
         </Field>
       </FieldGroup>
     </form>

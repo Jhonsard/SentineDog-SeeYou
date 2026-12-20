@@ -19,6 +19,8 @@ import LogsHub from "../pages/LogsHub";
 import AssetsHub from "../pages/AssetsHub";
 import Settings from "../pages/Settings";
 import UserProfile from "../pages/UserProfile";
+import AnalystsManagement from "../pages/AnalystsManagement";
+import Account from "../pages/Account";
 import { useAuth } from "../contexts/AuthContext";
 import { useAI } from "../contexts/AIContext";
 import { ThemeToggle } from "./ThemeToggle";
@@ -51,6 +53,8 @@ type Tab =
   | "assets"
   | "settings"
   | "profile"
+  | "analysts"
+  | "account"
   | "nodes";
 
 const PAGE_TITLES: Record<Tab, string> = {
@@ -65,6 +69,8 @@ const PAGE_TITLES: Record<Tab, string> = {
   assets: "Actifs",
   settings: "Paramètres",
   profile: "Profil",
+  analysts: "Gestion des analystes",
+  account: "Mon compte",
   nodes: "Nœuds",
 };
 
@@ -108,7 +114,8 @@ interface SidebarLayoutProps {
 }
 
 export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
-  const { token, logout } = useAuth();
+  const { token, logout, role, mustChangePassword } = useAuth();
+  const isAdmin = role === "admin";
   const { fetchStatus: loadAiStatus } = useAI();
   const tokenRef = useRef(token);
   tokenRef.current = token;
@@ -142,6 +149,13 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
     ip: string;
     reason: string;
   } | null>(null);
+  const [profileIncomplete, setProfileIncomplete] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    full_name: "",
+    telephone: "",
+    site: "",
+  });
+  const [savingProfile, setSavingProfile] = useState(false);
 
   // --- CHANTIER A : Dashboard exact ---
   // Refs pour le rechargement groupé du résumé (débounce 500ms)
@@ -554,6 +568,61 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
     }
   }, [loadAiStatus, token]);
 
+  // Étape « Compléter le profil » pour un administrateur dont le profil est incomplet
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch(API_ENDPOINTS.AUTH.ME, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!active) return;
+        if (data.role === "admin" && data.profile_complete === false) {
+          setProfileForm({
+            full_name: data.full_name || "",
+            telephone: data.telephone || "",
+            site: data.nom_site || "",
+          });
+          setProfileIncomplete(true);
+        }
+      } catch {
+        // Profil non vérifiable : pas de blocage.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [token]);
+
+  const saveProfile = useCallback(async () => {
+    if (!token) return;
+    setSavingProfile(true);
+    try {
+      const res = await fetch(API_ENDPOINTS.AUTH.PROFILE, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(profileForm),
+      });
+      if (res.ok) {
+        setProfileIncomplete(false);
+        toast.success("Profil complété.");
+      } else {
+        const data = await res.json().catch(() => ({}));
+        toast.error(data.detail || "Enregistrement impossible.");
+      }
+    } catch {
+      toast.error("Impossible de joindre le serveur.");
+    } finally {
+      setSavingProfile(false);
+    }
+  }, [token, profileForm]);
+
   const selectTab = (tab: Tab) => {
     setCurrentTab(tab);
 
@@ -576,6 +645,10 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
       }
     }
   };
+
+  if (mustChangePassword) {
+    return <Account forceChange />;
+  }
 
   return (
     <SidebarProvider
@@ -662,6 +735,16 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
               <UserProfile />
             ) : currentTab === "nodes" ? (
               <AssetsHub key="nodes-hub" initialSection="nodes" />
+            ) : currentTab === "analysts" ? (
+              isAdmin ? (
+                <AnalystsManagement />
+              ) : (
+                <div className="p-6 text-xs text-muted-foreground">
+                  Accès réservé à l'administrateur.
+                </div>
+              )
+            ) : currentTab === "account" ? (
+              <Account />
             ) : currentTab === "settings" ? (
               <Settings />
             ) : currentTab === "network" ? (
@@ -722,8 +805,8 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
                       stats={stats}
                       isMonitoring={isMonitoring}
                       busy={engineBusy}
-                      onStart={handleStartEngine}
-                      onStop={handleStopEngine}
+                      onStart={isAdmin ? handleStartEngine : undefined}
+                      onStop={isAdmin ? handleStopEngine : undefined}
                     />
                   </div>
                 </div>
@@ -752,6 +835,65 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
           </div>
         </div>
       </SidebarInset>
+
+      {/* ================= MODALE COMPLÉTER LE PROFIL (administrateur) ================= */}
+      {profileIncomplete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-md border border-border bg-card p-5">
+            <h3 className="text-sm font-semibold text-foreground">
+              Compléter le profil administrateur
+            </h3>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Renseignez les informations manquantes pour votre compte.
+            </p>
+            <div className="mt-4 flex flex-col gap-3">
+              <label className="flex flex-col gap-1 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
+                Nom complet
+                <input
+                  type="text"
+                  value={profileForm.full_name}
+                  onChange={(event) =>
+                    setProfileForm((prev) => ({ ...prev, full_name: event.target.value }))
+                  }
+                  className="rounded-sm border border-input bg-background px-2 py-1.5 text-xs font-normal tracking-normal text-foreground"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
+                Téléphone
+                <input
+                  type="tel"
+                  value={profileForm.telephone}
+                  onChange={(event) =>
+                    setProfileForm((prev) => ({ ...prev, telephone: event.target.value }))
+                  }
+                  className="rounded-sm border border-input bg-background px-2 py-1.5 text-xs font-normal tracking-normal text-foreground"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
+                Site ou organisation
+                <input
+                  type="text"
+                  value={profileForm.site}
+                  onChange={(event) =>
+                    setProfileForm((prev) => ({ ...prev, site: event.target.value }))
+                  }
+                  className="rounded-sm border border-input bg-background px-2 py-1.5 text-xs font-normal tracking-normal text-foreground"
+                />
+              </label>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={savingProfile}
+                  onClick={() => void saveProfile()}
+                  className="rounded-[4px] bg-foreground px-3 py-2 text-xs font-semibold text-background transition-opacity hover:opacity-90 disabled:opacity-60"
+                >
+                  {savingProfile ? "Enregistrement..." : "Enregistrer"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ================= DIALOGUE / MODAL DE CONFIRMATION DE BAN RUTA ================= */}
       {showBanModal && (

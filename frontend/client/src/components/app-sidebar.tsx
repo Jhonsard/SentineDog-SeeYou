@@ -49,7 +49,19 @@ interface AppSidebarProps {
 
 export function AppSidebar({ activeKey, onSelect }: AppSidebarProps) {
   const { setOpenMobile } = useSidebar();
-  const { logout } = useAuth();
+  const { logout, role } = useAuth();
+  const isAdmin = role === "admin";
+  const navGroups = NAV_GROUPS.map((group) =>
+    group.title === "Administration" && isAdmin
+      ? {
+          title: group.title,
+          items: [
+            ...group.items,
+            { key: "analysts", label: "Gestion des analystes" },
+          ],
+        }
+      : { title: group.title, items: [...group.items] },
+  );
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     Surveillance: true,
     Protection: true,
@@ -99,7 +111,7 @@ export function AppSidebar({ activeKey, onSelect }: AppSidebarProps) {
       </SidebarHeader>
 
       <SidebarContent>
-        {NAV_GROUPS.map((group) => {
+        {navGroups.map((group) => {
           const isOpen = openGroups[group.title] ?? true;
 
           return (
@@ -155,6 +167,13 @@ export function AppSidebar({ activeKey, onSelect }: AppSidebarProps) {
                   ULPGL Goma
                 </span>
               </div>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              onClick={() => handleSelect("account")}
+            >
+              <span className="text-sidebar-foreground">Mon compte</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
           <SidebarMenuItem>

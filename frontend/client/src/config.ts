@@ -19,6 +19,39 @@ export const API_ENDPOINTS = {
     FORGOT_PASSWORD: `${API_BASE_URL}/api/${API_VERSION}/auth/forgot-password`,
     RESET_PASSWORD: `${API_BASE_URL}/api/${API_VERSION}/auth/reset-password`,
     ME: `${API_BASE_URL}/api/${API_VERSION}/auth/me`,
+    PROFILE: `${API_BASE_URL}/api/${API_VERSION}/auth/me/profile`,
+    CHANGE_PASSWORD: `${API_BASE_URL}/api/${API_VERSION}/auth/change-password`,
+    BOOTSTRAP_STATUS: `${API_BASE_URL}/api/${API_VERSION}/auth/bootstrap-status`,
+    INITIALIZE_ADMIN: `${API_BASE_URL}/api/${API_VERSION}/auth/initialize-admin`,
+  },
+  ACCESS: {
+    REQUEST: `${API_BASE_URL}/api/${API_VERSION}/access-requests`,
+    LIST: `${API_BASE_URL}/api/${API_VERSION}/access-requests`,
+    ACCEPT: (requestId: number) =>
+      `${API_BASE_URL}/api/${API_VERSION}/access-requests/${requestId}/accept`,
+    REJECT: (requestId: number) =>
+      `${API_BASE_URL}/api/${API_VERSION}/access-requests/${requestId}/reject`,
+  },
+  ANALYSTS: {
+    LIST: `${API_BASE_URL}/api/${API_VERSION}/analysts`,
+    EXPORT: (format: "csv" | "json") =>
+      `${API_BASE_URL}/api/${API_VERSION}/analysts/export?format=${format}`,
+    BULK: `${API_BASE_URL}/api/${API_VERSION}/analysts/bulk`,
+    DETAIL: (analystId: number) =>
+      `${API_BASE_URL}/api/${API_VERSION}/analysts/${analystId}`,
+    ACTIVE: (analystId: number) =>
+      `${API_BASE_URL}/api/${API_VERSION}/analysts/${analystId}/active`,
+    RESET_PASSWORD: (analystId: number) =>
+      `${API_BASE_URL}/api/${API_VERSION}/analysts/${analystId}/reset-password`,
+    REVOKE_SESSIONS: (analystId: number) =>
+      `${API_BASE_URL}/api/${API_VERSION}/analysts/${analystId}/revoke-sessions`,
+    UNLOCK: (analystId: number) =>
+      `${API_BASE_URL}/api/${API_VERSION}/analysts/${analystId}/unlock`,
+    PERMISSIONS: (analystId: number) =>
+      `${API_BASE_URL}/api/${API_VERSION}/analysts/${analystId}/permissions`,
+  },
+  AUDIT: {
+    LIST: `${API_BASE_URL}/api/${API_VERSION}/audit-logs`,
   },
   ALERTS: {
     HISTORY: `${API_BASE_URL}/api/${API_VERSION}/alerts/history`,
