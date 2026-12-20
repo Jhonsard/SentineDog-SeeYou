@@ -55,10 +55,10 @@ type Tab =
   | "assets"
   | "settings"
   | "profile"
-  | "interface"
   | "analysts"
   | "account"
-  | "nodes";
+  | "nodes"
+  | "interface";
 
 const PAGE_TITLES: Record<Tab, string> = {
   dashboard: "Vue d'ensemble",
@@ -759,7 +759,7 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
                 </div>
               )
             ) : currentTab === "interface" ? (
-              <NetworkInterfaceCard />
+              <NetworkInterfaceCard liveIface={undefined} />
             ) : currentTab === "account" ? (
               <Account />
             ) : currentTab === "settings" ? (
