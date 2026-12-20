@@ -34,6 +34,7 @@ from app.api.endpoints.nodes import router as nodes_router
 from app.api.endpoints.keys import router as keys_router
 from app.api.endpoints.ai import router as ai_router
 from app.api.endpoints.engine import router as engine_router
+from app.api.endpoints.interface import router as interface_router
 from app.api.endpoints.dashboard import router as dashboard_router
 from app.api.endpoints.mitigations import router as mitigations_router
 from app.core.rate_limiter import limiter
@@ -454,6 +455,7 @@ app.include_router(nodes_router, prefix="/api/v1")
 app.include_router(keys_router, prefix="/api/v1")
 app.include_router(ai_router, prefix="/api/v1")
 app.include_router(engine_router, prefix="/api/v1")
+app.include_router(interface_router, prefix="/api/v1")
 app.include_router(dashboard_router, prefix="/api/v1")
 app.include_router(mitigations_router, prefix="/api/v1")
 

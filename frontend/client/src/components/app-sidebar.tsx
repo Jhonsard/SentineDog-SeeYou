@@ -60,6 +60,7 @@ export function AppSidebar({ activeKey, onSelect }: AppSidebarProps) {
           items: [
             ...group.items,
             { key: "analysts", label: "Gestion des analystes" },
+            { key: "interface", label: "Interface réseau" },
           ],
         }
       : { title: group.title, items: [...group.items] },

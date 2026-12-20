@@ -21,6 +21,7 @@ import AssetsHub from "../pages/AssetsHub";
 import Settings from "../pages/Settings";
 import AnalystsManagement from "../pages/AnalystsManagement";
 import Account from "../pages/Account";
+import NetworkInterfaceCard from "./NetworkInterfaceCard";
 import { useAuth } from "../contexts/AuthContext";
 import { useSite } from "../contexts/SiteContext";
 import { useAI } from "../contexts/AIContext";
@@ -70,8 +71,10 @@ const PAGE_TITLES: Record<Tab, string> = {
   assets: "Actifs",
   settings: "Paramètres",
   profile: "Mon compte",
+  interface: "Interface réseau",
   analysts: "Gestion des analystes",
   account: "Mon compte",
+  interface: "Interface réseau",
   nodes: "Nœuds",
 };
 
@@ -755,6 +758,8 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
                   Accès réservé à l'administrateur.
                 </div>
               )
+            ) : currentTab === "interface" ? (
+              <NetworkInterfaceCard liveIface={current?.name ?? undefined} />
             ) : currentTab === "account" ? (
               <Account />
             ) : currentTab === "settings" ? (

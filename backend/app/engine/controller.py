@@ -11,9 +11,14 @@ import logging
 from typing import Any, Dict, Optional
 
 from app.core.config import settings
+from app.core.engine_state import engine_state
 from app.engine.processor import PacketProcessor
 from app.engine.queue_manager import PacketQueueManager
 from app.engine.sniffer import NetworkSniffer
+from app.core.network_iface import (
+    NoUsableInterfaceError,
+    validate_iface,
+)
 
 logger = logging.getLogger("ids_ips.engine")
 
@@ -67,20 +72,39 @@ class EngineController:
         self._processor_task = asyncio.create_task(
             self.processor.start_processing(self.packet_queue)
         )
+        engine_state.set_processor_running(True)
         logger.info("Processeur de paquets démarré.")
 
     async def start_sniffer(self) -> Dict[str, Any]:
-        """Arme la capture réseau. Idempotent : ne fait rien si déjà actif."""
+        """Arme la capture réseau sur l'interface actuellement configurée.
+
+        Idempotent : ne fait rien si déjà actif.
+        """
         await self.start_processor()
         if self.sniffer_running:
             return {"started": False, "reason": "already_running", **self.status()}
 
-        # NB: ne pas pré-armer sniffer._keep_running : start_capture() le
-        # considère comme "déjà actif" et retournerait immédiatement.
+        # Actualisation immédiate de la valeur live avant arme.
+        self.sniffer.interface = settings.NETWORK_INTERFACE
+
+        if not validate_iface(self.sniffer.interface):
+            logger.warning(
+                "L'interface demandée (%s) n'est pas utilisable à l'armement.",
+                self.sniffer.interface,
+            )
+            return {
+                "started": False,
+                "reason": "interface_unavailable",
+                **self.status(),
+            }
+
         self._sniffer_task = asyncio.create_task(self.sniffer.start_capture())
-        # Laisser la tâche remonter un éventuel échec immédiat (permissions/interface).
+        engine_state.set_sniffer_running(True)
         await asyncio.sleep(0)
-        logger.info("Capture réseau armée sur l'interface %s.", self.sniffer.interface)
+        logger.info(
+            "Capture réseau armée sur l'interface %s.",
+            self.sniffer.interface,
+        )
         return {"started": True, **self.status()}
 
     async def stop_sniffer(self) -> Dict[str, Any]:
@@ -97,6 +121,8 @@ class EngineController:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
+
+        engine_state.set_sniffer_running(False)
         logger.info("Capture réseau désarmée.")
         return {"stopped": True, **self.status()}
 
@@ -114,3 +140,4 @@ class EngineController:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
+            engine_state.set_processor_running(False)

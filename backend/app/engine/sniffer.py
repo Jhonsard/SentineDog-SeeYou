@@ -5,6 +5,12 @@ from scapy.error import Scapy_Exception
 from typing import Callable, Optional
 from app.core.config import settings
 from app.engine.queue_manager import PacketQueueManager
+from app.core.network_iface import (
+    detect_interfaces,
+    validate_iface,
+    BlockedIfaceError,
+    NoUsableInterfaceError,
+)
 
 logger = logging.getLogger("ids_ips.sniffer")
 
@@ -47,40 +53,59 @@ class NetworkSniffer:
         Cette méthode doit impérativement tourner dans un thread distinct.
         """
         try:
+            if not validate_iface(self.interface):
+                raise BlockedIfaceError(self.interface)
             scapy.sniff(
                 iface=self.interface,
                 prn=self._scapy_packet_callback,
                 store=0,
                 stop_filter=lambda p: not self._keep_running,
-                timeout = 1
+                timeout=1,
             )
         except (OSError, Scapy_Exception) as e:
-            logger.error(f"Incident matériel ou permission insuffisante sur l'interface {self.interface}: {str(e)}")
+            logger.error(
+                "Incident matériel ou permission insuffisante sur l'interface %s : %s",
+                self.interface,
+                str(e),
+            )
             raise
 
     async def start_capture(self) -> None:
         """
-        Démarre la capture réseau de manière asynchrone avec mécanisme 
-        de tolérance aux pannes et reconnexion automatique.
+        Démarre la capture réseau de manière asynchrone avec une
+        reconfiguration contrôlée et reprise automatique en cas de défaillance.
         """
         if self._keep_running:
             logger.warning("Le sniffer est déjà actif.")
             return
 
+        if not validate_iface(self.interface):
+            raise BlockedIfaceError(self.interface)
+
         self._keep_running = True
-        logger.info(f"Initialisation de la capture réseau sur l'interface: {self.interface}")
-        
+        logger.info(
+            "Initialisation de la capture réseau sur l'interface : %s",
+            self.interface,
+        )
+
         while self._keep_running:
             try:
-                # Déportation du sniffing bloquant dans le ThreadPoolExecutor par défaut
                 await asyncio.to_thread(self._run_sniff)
             except (OSError, Scapy_Exception):
                 if not self._keep_running:
                     break
-                logger.error("Défaillance de l'adaptateur réseau détectée. Tentative de reconnexion dans 5 secondes...")
+                logger.error(
+                    "Défaillance de l'adaptateur réseau détectée. Tentative de reconnexion dans 5 secondes."
+                )
+                await asyncio.sleep(5)
+            except BlockedIfaceError:
+                logger.warning(
+                    "L'interface %s n'est plus utilisable. Reconnexion différée.",
+                    self.interface,
+                )
                 await asyncio.sleep(5)
             except Exception as e:
-                logger.critical(f"Erreur non gérée dans le thread de sniffing: {str(e)}")
+                logger.critical("Erreur non gérée dans le thread de sniffing : %s", str(e))
                 await asyncio.sleep(5)
 
     async def stop_capture(self) -> None:

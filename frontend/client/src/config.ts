@@ -27,6 +27,7 @@ export const API_ENDPOINTS = {
     CHANGE_PASSWORD: `${API_BASE_URL}/api/${API_VERSION}/auth/change-password`,
     BOOTSTRAP_STATUS: `${API_BASE_URL}/api/${API_VERSION}/auth/bootstrap-status`,
     INITIALIZE_ADMIN: `${API_BASE_URL}/api/${API_VERSION}/auth/initialize-admin`,
+    ADMIN: `${API_BASE_URL}/api/${API_VERSION}/auth/admin`,
   },
   ACCESS: {
     REQUEST: `${API_BASE_URL}/api/${API_VERSION}/access-requests`,
@@ -56,6 +57,7 @@ export const API_ENDPOINTS = {
   },
   AUDIT: {
     LIST: `${API_BASE_URL}/api/${API_VERSION}/audit-logs`,
+    WRITE: `${API_BASE_URL}/api/${API_VERSION}/audit-logs/write`,
   },
   ALERTS: {
     HISTORY: `${API_BASE_URL}/api/${API_VERSION}/alerts/history`,
@@ -118,6 +120,10 @@ export const API_ENDPOINTS = {
     TIMELINE: `${API_BASE_URL}/api/${API_VERSION}/dashboard/stats/timeline`,
     THREATS: `${API_BASE_URL}/api/${API_VERSION}/dashboard/stats/threats`,
     REPORT: `${API_BASE_URL}/api/${API_VERSION}/dashboard/stats/report`,
+  },
+  INTERFACE: {
+    LIST: `${API_BASE_URL}/api/${API_VERSION}/interface/list`,
+    SELECT: `${API_BASE_URL}/api/${API_VERSION}/interface/select`,
   },
   WEBSOCKET: {
     ALERTS: (() => {
