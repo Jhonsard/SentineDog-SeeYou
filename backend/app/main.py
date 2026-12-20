@@ -22,6 +22,11 @@ from app.engine.controller import EngineController
 from app.services.alert_manager import AlertManager
 from app.services.websocket_manager import websocket_manager
 from app.api.endpoints.auth import router as auth_router
+from app.api.endpoints.admin_users import (
+    analysts_router,
+    access_router,
+    audit_router,
+)
 from app.api.endpoints.alert import router as alerts_router
 from app.api.endpoints.email_config import router as email_config_router
 from app.api.endpoints.nodes import router as nodes_router
@@ -337,6 +342,9 @@ if settings.RATE_LIMIT_ENABLED:
 
 # Branchement des routeurs d'API modulaires (Routage explicite)
 app.include_router(auth_router, prefix="/api/v1")
+app.include_router(analysts_router, prefix="/api/v1")
+app.include_router(access_router, prefix="/api/v1")
+app.include_router(audit_router, prefix="/api/v1")
 app.include_router(alerts_router, prefix="/api/v1")
 app.include_router(email_config_router, prefix="/api/v1")
 app.include_router(nodes_router, prefix="/api/v1")
