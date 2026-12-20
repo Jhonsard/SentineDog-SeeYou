@@ -373,6 +373,12 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
           network_load: `${data?.queue?.utilization_pct ?? 0}% file`,
           checksum_errors: data?.queue?.dropped_packets ?? 0,
         }));
+        setStats((prev) => ({
+          ...prev,
+          pps: data?.queue?.packets_per_sec ?? prev.pps,
+          network_load: `${data?.queue?.utilization_pct ?? 0}% file`,
+          checksum_errors: data?.queue?.dropped_packets ?? 0,
+        }));
       }
     } catch (error) {
       console.error("Impossible de lire l'état du moteur:", error);
