@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timezone
 from typing import Generator
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
@@ -80,13 +81,23 @@ async def get_current_active_user(
     current_user: User = Depends(get_current_user)
 ) -> User:
     """
-    Vérifie si le compte de l'utilisateur authentifié est actif.
+    Vérifie si le compte de l'utilisateur authentifié est actif et non expiré.
     """
     if not current_user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, 
             detail="Ce compte utilisateur est suspendu."
         )
+    # Accès délégué à durée limitée (admin délégué) : refus après échéance.
+    expires_at = getattr(current_user, "access_expires_at", None)
+    if expires_at is not None:
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at <= datetime.now(timezone.utc):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Accès délégué expiré. Contactez l'administrateur principal.",
+            )
     return current_user
 
 async def get_current_admin_user(
@@ -102,3 +113,20 @@ async def get_current_admin_user(
             detail="Privilèges d'administration requis pour exécuter cette action."
         )
     return current_user 
+
+async def get_current_primary_admin(
+    current_user: User = Depends(get_current_active_user)
+) -> User:
+    """Réservé à l'administrateur principal du site."""
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Privilèges d'administration requis pour exécuter cette action.",
+        )
+    if not bool(getattr(current_user, "is_primary", False)):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Action réservée à l'administrateur principal du site.",
+        )
+    return current_user
+

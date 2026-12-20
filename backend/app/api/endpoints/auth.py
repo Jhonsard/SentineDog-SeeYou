@@ -22,7 +22,13 @@ from app.core.config import settings
 from app.core.jwt_manager import jwt_key_manager
 from app.core.permissions import normalize_role, parse_permissions
 from app.core.rate_limiter import limiter
-from app.db.models import PasswordResetToken, User as UserModel
+from app.db.models import PasswordResetToken, Site, User as UserModel
+from app.core.site_utils import (
+    SiteNameError,
+    clean_site_name,
+    normalize_site_name,
+    rename_site,
+)
 from app.api.schemas import (
     BootstrapStatus,
     ChangePasswordRequest,
@@ -327,13 +333,40 @@ async def initialize_admin(
     if db.query(UserModel).filter(func.lower(UserModel.email) == email_value).first():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cet e-mail est déjà enregistré.")
 
+    # Identité du site : créée (ou renseignée) lors de l'initialisation.
+    try:
+        site_name = clean_site_name(payload.site)
+    except SiteNameError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    site = db.query(Site).order_by(Site.id.asc()).first()
+    if site is None:
+        site = Site(
+            name=site_name,
+            name_normalized=normalize_site_name(site_name),
+            timezone=settings.SITE_TIMEZONE or "Africa/Lubumbashi",
+        )
+        db.add(site)
+        try:
+            db.flush()
+        except Exception:
+            db.rollback()
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ce nom de site est déjà utilisé.")
+    else:
+        try:
+            rename_site(db, site, site_name)
+        except SiteNameError as exc:
+            db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
     initial_password = generate_temp_password()
     admin_user = UserModel(
         username=username,
         full_name=payload.full_name.strip(),
         email=email_value,
         telephone=payload.telephone.strip(),
-        nom_site=payload.site.strip(),
+        nom_site=site.name,
+        site_id=site.id,
+        is_primary=True,
         hashed_password=get_password_hash(initial_password),
         role="admin",
         is_active=True,
@@ -361,7 +394,7 @@ async def initialize_admin(
     }
 
 
-@router.put("/me/profile", response_model=User, summary="Mettre à jour son propre profil (nom, téléphone, site)")
+@router.put("/me/profile", response_model=User, summary="Mettre à jour son propre profil (nom, téléphone)")
 async def update_my_profile(
     payload: ProfileUpdateRequest,
     db: Session = Depends(get_db),
@@ -369,7 +402,28 @@ async def update_my_profile(
 ) -> User:
     current_user.full_name = payload.full_name.strip()
     current_user.telephone = payload.telephone.strip()
-    current_user.nom_site = payload.site.strip()
+    # Le nom du site est une identité centralisée : seul l'administrateur
+    # principal peut le renommer (D10). Pour les autres, une valeur identique
+    # au site courant est acceptée sans effet, toute autre valeur est refusée.
+    if payload.site is not None and payload.site.strip():
+        site = db.get(Site, current_user.site_id) if getattr(current_user, "site_id", None) else None
+        if site is None:
+            site = db.query(Site).order_by(Site.id.asc()).first()
+        current_name = site.name if site is not None else (current_user.nom_site or "")
+        if normalize_site_name(payload.site) != normalize_site_name(current_name):
+            is_primary = (
+                normalize_role(current_user.role) == "admin"
+                and bool(getattr(current_user, "is_primary", False))
+            )
+            if not is_primary or site is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Seul l'administrateur principal peut modifier le nom du site.",
+                )
+            try:
+                rename_site(db, site, payload.site)
+            except SiteNameError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc))
     db.commit()
     db.refresh(current_user)
     _audit(db, current_user.username, "profile_updated", target=current_user.username)

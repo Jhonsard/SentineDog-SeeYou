@@ -3,7 +3,8 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from typing import Optional
 
-from app.core.dependencies import get_db, get_current_admin_user
+from app.core.dependencies import get_db
+from app.core.permissions import require_admin_capability
 from app.core.jwt_manager import jwt_key_manager
 from app.db.models import User
 
@@ -26,7 +27,7 @@ class RotateKeyResponse(BaseModel):
 async def rotate_jwt_key(
     payload: RotateKeyRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user)
+    current_user: User = Depends(require_admin_capability("admin.keys_manage"))
 ):
     """
     Cree une nouvelle cle JWT, desactive l'ancienne et retourne les informations de rotation.
@@ -38,7 +39,7 @@ async def rotate_jwt_key(
 @router.get("/current", summary="Cle JWT active (masquee)")
 async def get_current_jwt_key(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user)
+    current_user: User = Depends(require_admin_capability("admin.keys_manage"))
 ):
     """
     Retourne un indicateur de presence de cle active sans reveler sa valeur complete.

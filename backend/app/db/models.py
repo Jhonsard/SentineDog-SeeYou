@@ -88,6 +88,19 @@ class IncidentNotification(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
+class Site(Base):
+    """Site surveillé : identité centralisée (nom unique normalisé + fuseau)."""
+    __tablename__ = "sites"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    name_normalized: Mapped[str] = mapped_column(String(120), unique=True, index=True, nullable=False)
+    timezone: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="Africa/Lubumbashi", server_default="Africa/Lubumbashi"
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=True)
+
 class AuditLog(Base):
     """Trace persistante des actions de contrôle (journal d'audit).
 
@@ -105,6 +118,7 @@ class AuditLog(Base):
     target: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     ip_address: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
+    site_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("sites.id"), nullable=True, index=True)
 
 class User(Base):
     """
@@ -121,7 +135,11 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     telephone: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     nom_site: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
-    # Liste JSON de permissions fines accordées à un analyste.
+    # Site de rattachement et statut d'administrateur principal / délégué.
+    site_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("sites.id"), nullable=True, index=True)
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    access_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Liste JSON de permissions fines accordées à un analyste (ou capacités d'un admin délégué).
     permissions: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     password_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -152,6 +170,7 @@ class AccessRequest(Base):
     phone: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    site_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("sites.id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     decided_by: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

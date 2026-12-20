@@ -8,9 +8,9 @@ from sqlalchemy.orm import Session
 
 from app.core.dependencies import (
     get_current_active_user,
-    get_current_admin_user,
     get_db,
 )
+from app.core.permissions import require_admin_capability
 from app.services.audit_service import record_audit
 from app.core.rate_limiter import limiter
 from app.core.config import settings
@@ -132,7 +132,7 @@ async def decide_ip(
     request: Request,
     payload: DecideRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.ai_control")),
 ):
     return await _ai_service.evaluate_ip(str(payload.ip), payload.context)
 
@@ -142,7 +142,7 @@ async def ai_decision(
     request: Request,
     payload: DecisionRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.ai_control")),
 ):
     ip = str(payload.ip)
     context = payload.context or {}
@@ -216,7 +216,7 @@ async def ai_decision(
 @router.get("/status", response_model=StatusResponse, summary="Statut du module IA")
 async def ai_status(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.ai_control")),
 ):
     det = tree_runtime.get_stats()
     loaded = bool(det["model_loaded"])
@@ -244,7 +244,7 @@ async def ai_status(
 async def ai_set_mode(
     payload: AIModeRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.ai_control")),
 ):
     # L'agent ne peut etre active que si le moteur de capture est en cours.
     # La desactivation reste toujours autorisee.
@@ -264,7 +264,7 @@ async def ai_set_mode(
 @router.get("/alignment", response_model=AlignmentResponse, summary="Alignement features backend ↔ Decision Tree")
 async def ai_alignment(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.ai_control")),
 ):
     try:
         backend_features = json.loads(_FEATURE_COLUMNS_PATH.read_text())
@@ -282,7 +282,7 @@ async def ai_alignment(
 @router.post("/reload", summary="Recharger le Decision Tree depuis le disque")
 async def ai_reload(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.ai_control")),
 ):
     if not tree_runtime.reload():
         raise HTTPException(
@@ -295,7 +295,7 @@ async def ai_reload(
 async def ai_feedback(
     payload: FeedbackRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.ai_control")),
 ):
     # For Decision Tree, we don't have a feedback learning mechanism
     # Just record the feedback for audit

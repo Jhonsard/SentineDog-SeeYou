@@ -22,6 +22,8 @@ from app.engine.controller import EngineController
 from app.services.alert_manager import AlertManager
 from app.services.websocket_manager import websocket_manager
 from app.api.endpoints.auth import router as auth_router
+from app.api.endpoints.site import router as site_router
+from app.api.endpoints.admins import router as admins_router
 from app.api.endpoints.admin_users import (
     analysts_router,
     access_router,
@@ -113,6 +115,84 @@ def _ensure_bootstrap_admin() -> None:
         db.close()
 
 
+def _ensure_site() -> None:
+    """Initialise l'identité du site et rattache les comptes/données existants.
+
+    - Crée le site depuis ``nom_site`` de l'administrateur (ou « Site principal »).
+    - Désigne le premier administrateur comme administrateur principal.
+    - Aligne ``users.nom_site`` sur le nom du site (miroir lecture seule).
+    - Journalise les conflits de noms sans bloquer le démarrage.
+    """
+    from app.db.models import AccessRequest, AuditLog, Site, User
+    from app.core.site_utils import normalize_site_name
+
+    db = SessionLocal()
+    try:
+        site = db.query(Site).order_by(Site.id.asc()).first()
+        admins = db.query(User).filter(User.role == "admin").order_by(User.id.asc()).all()
+        primary = next((a for a in admins if bool(getattr(a, "is_primary", False))), None)
+        if primary is None and admins:
+            primary = admins[0]
+            primary.is_primary = True
+
+        if site is None:
+            source_name = ""
+            if primary is not None and (primary.nom_site or "").strip():
+                source_name = primary.nom_site.strip()
+            if not source_name:
+                for admin in admins:
+                    if (admin.nom_site or "").strip():
+                        source_name = admin.nom_site.strip()
+                        break
+            source_name = source_name[:120] or "Site principal"
+            site = Site(
+                name=source_name,
+                name_normalized=normalize_site_name(source_name),
+                timezone=getattr(settings, "SITE_TIMEZONE", "Africa/Lubumbashi") or "Africa/Lubumbashi",
+            )
+            db.add(site)
+            db.flush()
+            logger.info(
+                "Site initialise depuis les comptes existants : %s (%s)",
+                site.name,
+                site.timezone,
+            )
+
+        conflicts = []
+        for user in db.query(User).all():
+            existing = (user.nom_site or "").strip()
+            if existing and normalize_site_name(existing) != site.name_normalized:
+                conflicts.append(f"{user.username}={existing}")
+            if getattr(user, "site_id", None) is None:
+                user.site_id = site.id
+            if (user.nom_site or "") != site.name:
+                user.nom_site = site.name
+        if primary is not None:
+            primary.site_id = site.id
+            primary.is_primary = True
+        if conflicts:
+            logger.warning(
+                "Conflits de nom de site lors de la migration (rattaches au site '%s') : %s",
+                site.name,
+                ", ".join(conflicts),
+            )
+        for admin in admins:
+            if admin.site_id is None:
+                admin.site_id = site.id
+        db.query(AuditLog).filter(AuditLog.site_id.is_(None)).update(
+            {AuditLog.site_id: site.id}, synchronize_session=False
+        )
+        db.query(AccessRequest).filter(AccessRequest.site_id.is_(None)).update(
+            {AccessRequest.site_id: site.id}, synchronize_session=False
+        )
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        logger.warning("Initialisation du site impossible : %s", exc)
+    finally:
+        db.close()
+
+
 @asynccontextmanager
 async def app_lifespan(app: FastAPI):
     app.state.start_time = time.time()
@@ -148,6 +228,9 @@ async def app_lifespan(app: FastAPI):
                 "last_login": "TIMESTAMP",
                 "token_version": "INTEGER DEFAULT 0",
                 "created_at": "TIMESTAMP",
+                "site_id": "INTEGER",
+                "is_primary": bool_default,
+                "access_expires_at": "TIMESTAMP",
             }
             with engine.begin() as connection:
                 for column_name, column_ddl in user_additions.items():
@@ -158,10 +241,19 @@ async def app_lifespan(app: FastAPI):
                         logger.info("Colonne users.%s ajoutee automatiquement.", column_name)
         if "audit_logs" in inspector.get_table_names():
             audit_columns = {column["name"] for column in inspector.get_columns("audit_logs")}
-            if "ip_address" not in audit_columns:
-                with engine.begin() as connection:
+            with engine.begin() as connection:
+                if "ip_address" not in audit_columns:
                     connection.execute(text("ALTER TABLE audit_logs ADD COLUMN ip_address VARCHAR(45)"))
-                logger.info("Colonne audit_logs.ip_address ajoutee automatiquement.")
+                    logger.info("Colonne audit_logs.ip_address ajoutee automatiquement.")
+                if "site_id" not in audit_columns:
+                    connection.execute(text("ALTER TABLE audit_logs ADD COLUMN site_id INTEGER"))
+                    logger.info("Colonne audit_logs.site_id ajoutee automatiquement.")
+        if "access_requests" in inspector.get_table_names():
+            access_columns = {column["name"] for column in inspector.get_columns("access_requests")}
+            if "site_id" not in access_columns:
+                with engine.begin() as connection:
+                    connection.execute(text("ALTER TABLE access_requests ADD COLUMN site_id INTEGER"))
+                logger.info("Colonne access_requests.site_id ajoutee automatiquement.")
     except Exception as migration_err:
         logger.error(f"Impossible d'appliquer les colonnes ajoutees : {str(migration_err)}")
 
@@ -180,6 +272,9 @@ async def app_lifespan(app: FastAPI):
 
     # 3. Création / correction automatique du compte administrateur de démarrage
     _ensure_bootstrap_admin()
+
+    # 3 ter. Identité du site centralisée + rattachement des comptes existants.
+    _ensure_site()
 
     # 3 bis. Les anciens comptes non-admin (role='user') deviennent analystes.
     try:
@@ -350,6 +445,8 @@ if settings.RATE_LIMIT_ENABLED:
 
 # Branchement des routeurs d'API modulaires (Routage explicite)
 app.include_router(auth_router, prefix="/api/v1")
+app.include_router(site_router, prefix="/api/v1")
+app.include_router(admins_router, prefix="/api/v1")
 app.include_router(analysts_router, prefix="/api/v1")
 app.include_router(access_router, prefix="/api/v1")
 app.include_router(audit_router, prefix="/api/v1")

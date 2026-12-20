@@ -23,15 +23,16 @@ from app.core.auth_utils import (
     validate_password_policy,
 )
 from app.core.config import settings
-from app.core.dependencies import get_current_admin_user, get_db
+from app.core.dependencies import get_db
 from app.core.permissions import (
     ANALYST_ALLOWED_PERMISSIONS,
     ANALYST_DEFAULT_PERMISSIONS,
     normalize_role,
     parse_permissions,
+    require_admin_capability,
     sanitize_permissions,
 )
-from app.db.models import AccessRequest, AuditLog, PasswordResetToken, User
+from app.db.models import AccessRequest, AuditLog, PasswordResetToken, Site, User
 from app.services.audit_service import record_audit
 from app.services.email_service import email_service
 
@@ -106,6 +107,21 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _site_id_of(db: Session, current_user: User) -> Optional[int]:
+    """Site de l'administrateur courant (isolation par site, D1)."""
+    if getattr(current_user, "site_id", None):
+        return int(current_user.site_id)
+    site = db.query(Site).order_by(Site.id.asc()).first()
+    return int(site.id) if site is not None else None
+
+
+def _site_name_of(db: Session, site_id: Optional[int]) -> Optional[str]:
+    if not site_id:
+        return None
+    site = db.get(Site, site_id)
+    return site.name if site is not None else None
+
+
 def _audit(
     db: Session,
     actor: str,
@@ -158,6 +174,7 @@ def _serialize_analyst(user: User) -> dict[str, Any]:
         "email": user.email,
         "telephone": getattr(user, "telephone", None),
         "nom_site": getattr(user, "nom_site", None),
+        "site_id": getattr(user, "site_id", None),
         "role": normalize_role(user.role),
         "is_active": bool(user.is_active),
         "status": _status_of(user),
@@ -170,9 +187,11 @@ def _serialize_analyst(user: User) -> dict[str, Any]:
     }
 
 
-def _get_analyst_or_refuse(db: Session, analyst_id: int) -> User:
+def _get_analyst_or_refuse(db: Session, analyst_id: int, site_id: Optional[int] = None) -> User:
     user = db.get(User, analyst_id)
     if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analyste introuvable.")
+    if site_id is not None and getattr(user, "site_id", None) != site_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analyste introuvable.")
     role = normalize_role(user.role)
     if role == "admin":
@@ -235,9 +254,12 @@ def list_analysts(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
 ) -> dict[str, Any]:
+    site_id = _site_id_of(db, current_user)
     base = db.query(User).filter(~User.role.in_(["admin"]))
+    if site_id is not None:
+        base = base.filter(User.site_id == site_id)
     if search and search.strip():
         term = f"%{search.strip()}%"
         base = base.filter(
@@ -276,9 +298,13 @@ def list_analysts(
 def export_analysts(
     format: str = Query(default="csv", pattern="^(csv|json)$"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
 ) -> Response:
-    rows = db.query(User).filter(~User.role.in_(["admin"])).order_by(User.username.asc()).all()
+    site_id = _site_id_of(db, current_user)
+    base = db.query(User).filter(~User.role.in_(["admin"]))
+    if site_id is not None:
+        base = base.filter(User.site_id == site_id)
+    rows = base.order_by(User.username.asc()).all()
     allowed_fields = (
         "username",
         "full_name",
@@ -324,10 +350,11 @@ def create_analyst(
     payload: AnalystCreate,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
 ) -> dict[str, Any]:
     email_value = str(payload.email).strip().lower()
     _check_email_unique(db, email_value)
+    site_id = _site_id_of(db, current_user)
     username = _make_username(db, payload.full_name)
     temp_password = generate_temp_password()
     user = User(
@@ -335,6 +362,8 @@ def create_analyst(
         full_name=payload.full_name.strip(),
         email=email_value,
         telephone=payload.telephone.strip(),
+        site_id=site_id,
+        nom_site=_site_name_of(db, site_id),
         hashed_password=get_password_hash(temp_password),
         role="analyst",
         is_active=True,
@@ -374,13 +403,17 @@ def bulk_update_analysts(
     payload: AnalystBulkUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
 ) -> dict[str, Any]:
     updated = 0
     skipped = 0
+    site_id = _site_id_of(db, current_user)
     for analyst_id in payload.ids:
         user = db.get(User, analyst_id)
         if user is None or normalize_role(user.role) != "analyst":
+            skipped += 1
+            continue
+        if site_id is not None and getattr(user, "site_id", None) != site_id:
             skipped += 1
             continue
         user.is_active = bool(payload.is_active)
@@ -403,17 +436,17 @@ def bulk_update_analysts(
 def get_analyst(
     analyst_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
 ) -> dict[str, Any]:
-    user = _get_analyst_or_refuse(db, analyst_id)
+    site_id = _site_id_of(db, current_user)
+    user = _get_analyst_or_refuse(db, analyst_id, site_id)
     username = user.username
-    actions = (
-        db.query(AuditLog)
-        .filter(or_(AuditLog.target == username, AuditLog.actor == username))
-        .order_by(AuditLog.timestamp.desc())
-        .limit(30)
-        .all()
+    actions_query = db.query(AuditLog).filter(
+        or_(AuditLog.target == username, AuditLog.actor == username)
     )
+    if site_id is not None:
+        actions_query = actions_query.filter(AuditLog.site_id == site_id)
+    actions = actions_query.order_by(AuditLog.timestamp.desc()).limit(30).all()
     return {
         "analyst": _serialize_analyst(user),
         "permissions": parse_permissions(getattr(user, "permissions", None)),
@@ -440,9 +473,10 @@ def update_analyst(
     payload: AnalystUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
 ) -> dict[str, Any]:
-    user = _get_analyst_or_refuse(db, analyst_id)
+    site_id = _site_id_of(db, current_user)
+    user = _get_analyst_or_refuse(db, analyst_id, site_id)
     if payload.email is not None:
         email_value = str(payload.email).strip().lower()
         _check_email_unique(db, email_value, exclude_id=user.id)
@@ -463,9 +497,10 @@ def set_analyst_active(
     payload: AnalystActiveUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
 ) -> dict[str, Any]:
-    user = _get_analyst_or_refuse(db, analyst_id)
+    site_id = _site_id_of(db, current_user)
+    user = _get_analyst_or_refuse(db, analyst_id, site_id)
     user.is_active = bool(payload.is_active)
     if not user.is_active:
         # Déconnexion immédiate : les jetons en cours deviennent invalides.
@@ -487,9 +522,10 @@ def delete_analyst(
     analyst_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
 ) -> dict[str, Any]:
-    user = _get_analyst_or_refuse(db, analyst_id)
+    site_id = _site_id_of(db, current_user)
+    user = _get_analyst_or_refuse(db, analyst_id, site_id)
     username = user.username
     db.query(PasswordResetToken).filter(PasswordResetToken.user_id == user.id).delete()
     db.delete(user)
@@ -503,9 +539,10 @@ def reset_analyst_password(
     analyst_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
 ) -> dict[str, Any]:
-    user = _get_analyst_or_refuse(db, analyst_id)
+    site_id = _site_id_of(db, current_user)
+    user = _get_analyst_or_refuse(db, analyst_id, site_id)
     temp_password = generate_temp_password()
     user.hashed_password = get_password_hash(temp_password)
     user.must_change_password = True
@@ -534,9 +571,10 @@ def revoke_analyst_sessions(
     analyst_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
 ) -> dict[str, Any]:
-    user = _get_analyst_or_refuse(db, analyst_id)
+    site_id = _site_id_of(db, current_user)
+    user = _get_analyst_or_refuse(db, analyst_id, site_id)
     user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
     db.commit()
     _audit(db, current_user.username, "analyst_sessions_revoked", target=user.username, ip_address=_client_ip(request))
@@ -548,9 +586,10 @@ def unlock_analyst(
     analyst_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
 ) -> dict[str, Any]:
-    user = _get_analyst_or_refuse(db, analyst_id)
+    site_id = _site_id_of(db, current_user)
+    user = _get_analyst_or_refuse(db, analyst_id, site_id)
     user.failed_login_attempts = 0
     user.locked_until = None
     db.commit()
@@ -565,9 +604,10 @@ def update_analyst_permissions(
     payload: AnalystPermissionsUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
 ) -> dict[str, Any]:
-    user = _get_analyst_or_refuse(db, analyst_id)
+    site_id = _site_id_of(db, current_user)
+    user = _get_analyst_or_refuse(db, analyst_id, site_id)
     cleaned = sanitize_permissions(payload.permissions)
     user.permissions = json.dumps(cleaned)
     db.commit()
@@ -616,12 +656,14 @@ def submit_access_request(
     _check_access_rate(client_ip)
 
     email_value = str(payload.email).strip().lower()
+    default_site = db.query(Site).order_by(Site.id.asc()).first()
     row = AccessRequest(
         full_name=payload.full_name.strip(),
         email=email_value,
         phone=payload.telephone.strip(),
         reason=(payload.reason or "").strip() or None,
         status="pending",
+        site_id=default_site.id if default_site is not None else None,
     )
     db.add(row)
     db.commit()
@@ -649,9 +691,12 @@ def list_access_requests(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.access_requests")),
 ) -> dict[str, Any]:
+    site_id = _site_id_of(db, current_user)
     query = db.query(AccessRequest)
+    if site_id is not None:
+        query = query.filter(AccessRequest.site_id == site_id)
     if status_filter:
         query = query.filter(AccessRequest.status == status_filter)
     total = query.count()
@@ -694,6 +739,9 @@ def _decide_access_request(
     row = db.get(AccessRequest, request_id)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Demande d'accès introuvable.")
+    site_id = _site_id_of(db, admin)
+    if site_id is not None and getattr(row, "site_id", None) != site_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Demande d'accès introuvable.")
     row.status = new_status
     row.decided_by = admin.username
     row.decided_at = _now_utc()
@@ -722,7 +770,7 @@ def accept_access_request(
     request: Request,
     payload: Optional[AccessRequestDecision] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.access_requests")),
 ) -> dict[str, Any]:
     return _decide_access_request(db, request, request_id, "accepted", payload.reason if payload else None, current_user)
 
@@ -733,7 +781,7 @@ def reject_access_request(
     request: Request,
     payload: Optional[AccessRequestDecision] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.access_requests")),
 ) -> dict[str, Any]:
     return _decide_access_request(db, request, request_id, "rejected", payload.reason if payload else None, current_user)
 
@@ -750,9 +798,12 @@ def list_audit_logs(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: User = Depends(require_admin_capability("admin.audit_view")),
 ) -> dict[str, Any]:
+    site_id = _site_id_of(db, current_user)
     query = db.query(AuditLog)
+    if site_id is not None:
+        query = query.filter(AuditLog.site_id == site_id)
     if actor and actor.strip():
         query = query.filter(AuditLog.actor.ilike(f"%{actor.strip()}%"))
     if action and action.strip():

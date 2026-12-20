@@ -9,6 +9,18 @@ from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_active_user
 
+# Capacités délégables à un administrateur délégué (rôle admin, is_primary=False).
+ADMIN_CAPABILITIES: tuple[str, ...] = (
+    "admin.engine_control",
+    "admin.ai_control",
+    "admin.keys_manage",
+    "admin.email_configure",
+    "admin.nodes_manage",
+    "admin.manage_analysts",
+    "admin.access_requests",
+    "admin.audit_view",
+)
+
 # Catalogue fin des permissions accordables à un analyste.
 ANALYST_DEFAULT_PERMISSIONS: tuple[str, ...] = (
     "alerts.view",
@@ -64,9 +76,46 @@ def sanitize_permissions(permissions: Iterable[str]) -> list[str]:
     return result
 
 
+def parse_admin_capabilities(raw: Optional[str]) -> list[str]:
+    """Capacités d'un administrateur délégué (aucune par défaut)."""
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            result: list[str] = []
+            for item in parsed:
+                value = str(item).strip()
+                if value in ADMIN_CAPABILITIES and value not in result:
+                    result.append(value)
+            return result
+    except (ValueError, TypeError):
+        pass
+    return []
+
+
+def sanitize_admin_capabilities(capabilities: Iterable[str]) -> list[str]:
+    result: list[str] = []
+    for item in capabilities:
+        value = str(item).strip()
+        if value in ADMIN_CAPABILITIES and value not in result:
+            result.append(value)
+    return result
+
+
+def is_primary_admin(user) -> bool:
+    return (
+        normalize_role(getattr(user, "role", None)) == "admin"
+        and bool(getattr(user, "is_primary", False))
+    )
+
+
 def effective_permissions(user) -> set[str]:
     if normalize_role(getattr(user, "role", None)) == "admin":
-        return set(ANALYST_DEFAULT_PERMISSIONS) | set(ANALYST_FORBIDDEN_PERMISSIONS)
+        base = set(ANALYST_DEFAULT_PERMISSIONS) | set(ANALYST_FORBIDDEN_PERMISSIONS)
+        if is_primary_admin(user):
+            return base | set(ADMIN_CAPABILITIES)
+        return base | set(parse_admin_capabilities(getattr(user, "permissions", None)))
     return set(parse_permissions(getattr(user, "permissions", None)))
 
 
@@ -82,6 +131,28 @@ def require_permission(permission: str) -> Callable:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Permission insuffisante pour exécuter cette action.",
+        )
+
+    return dependency
+
+
+def require_admin_capability(capability: str) -> Callable:
+    """Dépendance FastAPI : admin principal (toutes capacités) ou délégué doté de la capacité."""
+
+    async def dependency(current_user=Depends(get_current_active_user)):
+        role = normalize_role(getattr(current_user, "role", None))
+        if role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Privilèges d'administration requis pour exécuter cette action.",
+            )
+        if is_primary_admin(current_user):
+            return current_user
+        if capability in parse_admin_capabilities(getattr(current_user, "permissions", None)):
+            return current_user
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Capacité d'administration insuffisante pour exécuter cette action.",
         )
 
     return dependency

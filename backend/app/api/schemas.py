@@ -46,6 +46,9 @@ class User(BaseModel):
     is_active: bool
     telephone: Optional[str] = None
     nom_site: Optional[str] = None
+    site_id: Optional[int] = None
+    is_primary: bool = False
+    access_expires_at: Optional[datetime] = None
     permissions: list[str] = Field(default_factory=list)
     must_change_password: bool = False
     last_login: Optional[datetime] = None
@@ -67,7 +70,7 @@ class User(BaseModel):
                 return []
         return value
 
-    @field_validator("must_change_password", mode="before")
+    @field_validator("must_change_password", "is_primary", mode="before")
     @classmethod
     def _bool_default(cls, value):
         return bool(value) if value is not None else False
@@ -110,10 +113,14 @@ class BootstrapStatus(BaseModel):
     secret_required: bool = False
 
 class ProfileUpdateRequest(BaseModel):
-    """Mise à jour de son propre profil (complément du profil administrateur)."""
+    """Mise à jour de son propre profil (complément du profil administrateur).
+
+    ``site`` reste accepté pour la rétro-compatibilité ; le nom du site n'est
+    modifiable que par l'administrateur principal (D10).
+    """
     full_name: str = Field(..., min_length=2, max_length=120)
     telephone: str = Field(..., min_length=3, max_length=30)
-    site: str = Field(..., min_length=2, max_length=120)
+    site: Optional[str] = Field(None, min_length=2, max_length=120)
 
 class MessageResponse(BaseModel):
     """Réponse texte générique (réinitialisation, etc.)."""
