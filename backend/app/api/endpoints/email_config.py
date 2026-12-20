@@ -3,8 +3,7 @@ from pydantic import BaseModel, EmailStr
 from typing import Optional
 from sqlalchemy.orm import Session
 
-from app.core.dependencies import get_db
-from app.core.permissions import require_admin_capability
+from app.core.dependencies import get_db, get_current_admin_user
 from app.db.models import User
 from app.services.email_service import email_service
 from app.services.smtp_client import get_smtp_status
@@ -27,7 +26,7 @@ class EmailTestRequest(BaseModel):
 
 @router.get("/config", summary="Récupérer la configuration email actuelle")
 async def get_email_config(
-    current_user: User = Depends(require_admin_capability("admin.email_configure"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> dict:
     """
     Récupère la configuration email actuelle (masque les mots de passe).
@@ -44,7 +43,7 @@ async def get_email_config(
 @router.post("/config", summary="Mettre à jour la configuration email")
 async def update_email_config(
     config: EmailConfig,
-    current_user: User = Depends(require_admin_capability("admin.email_configure"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> dict:
     """
     Met à jour la configuration email.
@@ -82,7 +81,7 @@ async def update_email_config(
 @router.post("/test", summary="Tester l'envoi d'email")
 async def test_email(
     request: EmailTestRequest,
-    current_user: User = Depends(require_admin_capability("admin.email_configure"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> dict:
     """
     Envoie un email de test pour vérifier la configuration SMTP.
@@ -134,7 +133,7 @@ IDS-IPS ULPGL - Système de Détection et Prévention d'Intrusion
 
 @router.get("/status", summary="Vérifier le statut du service email")
 async def get_email_status(
-    current_user: User = Depends(require_admin_capability("admin.email_configure"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> dict:
     """
     Retourne le statut actuel du service email.
@@ -155,7 +154,7 @@ async def get_email_status(
 
 @router.post("/test-incident", summary="Tester le notifier d'incident critique (IP fictive 203.0.113.10)")
 async def test_incident_notification(
-    current_user: User = Depends(require_admin_capability("admin.email_configure")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict:
     """Simule un CriticalEvent (IP de documentation 203.0.113.10), sans créer de règle.
 

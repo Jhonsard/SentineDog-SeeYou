@@ -3,8 +3,7 @@ from sqlalchemy.orm import Session
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel, EmailStr
 
-from app.core.dependencies import get_db
-from app.core.permissions import require_admin_capability
+from app.core.dependencies import get_db, get_current_admin_user
 from app.db.models import Campus, Department, Node, User
 from app.services.node_manager import node_manager
 from app.services.node_connection import node_connection_manager
@@ -63,7 +62,7 @@ class NodeUpdate(BaseModel):
 @router.get("/campuses", summary="Récupérer tous les campus")
 async def get_campuses(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> List[Dict[str, Any]]:
     """Récupère la liste de tous les campus actifs."""
     campuses = db.query(Campus).filter(Campus.is_active == True).all()
@@ -82,7 +81,7 @@ async def get_campuses(
 async def create_campus(
     campus: CampusCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> Dict[str, Any]:
     """Crée un nouveau campus."""
     try:
@@ -114,7 +113,7 @@ async def update_campus(
     campus_id: int,
     campus: CampusUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> Dict[str, Any]:
     """Met à jour un campus existant."""
     try:
@@ -151,7 +150,7 @@ async def update_campus(
 async def delete_campus(
     campus_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> Dict[str, str]:
     """Supprime un campus (désactivation)."""
     try:
@@ -180,7 +179,7 @@ async def delete_campus(
 async def get_departments(
     campus_id: Optional[int] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> List[Dict[str, Any]]:
     """Récupère la liste de tous les départements actifs."""
     query = db.query(Department).filter(Department.is_active == True)
@@ -203,7 +202,7 @@ async def get_departments(
 async def create_department(
     department: DepartmentCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> Dict[str, Any]:
     """Crée un nouveau département."""
     try:
@@ -244,7 +243,7 @@ async def update_department(
     department_id: int,
     department: DepartmentUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> Dict[str, Any]:
     """Met à jour un département existant."""
     try:
@@ -281,7 +280,7 @@ async def update_department(
 async def delete_department(
     department_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> Dict[str, str]:
     """Supprime un département (désactivation)."""
     try:
@@ -310,7 +309,7 @@ async def delete_department(
 async def get_nodes(
     department_id: Optional[int] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> List[Dict[str, Any]]:
     """Récupère la liste de tous les nœuds actifs."""
     query = db.query(Node).filter(Node.is_active == True)
@@ -341,7 +340,7 @@ async def get_nodes(
 async def create_node(
     node: NodeCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> Dict[str, Any]:
     """Crée un nouveau nœud de surveillance."""
     try:
@@ -393,7 +392,7 @@ async def update_node(
     node_id: int,
     node: NodeUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> Dict[str, Any]:
     """Met à jour un nœud existant."""
     try:
@@ -434,7 +433,7 @@ async def update_node(
 async def delete_node(
     node_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> Dict[str, str]:
     """Supprime un nœud (désactivation)."""
     try:
@@ -462,7 +461,7 @@ async def delete_node(
 async def check_node_status(
     node_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> Dict[str, Any]:
     """Vérifie le statut de connexion d'un nœud spécifique."""
     try:
@@ -510,7 +509,7 @@ async def check_node_status(
 @router.post("/nodes/check-all", summary="Vérifier tous les nœuds")
 async def check_all_nodes(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> Dict[str, Any]:
     """Vérifie le statut de tous les nœuds actifs."""
     try:
@@ -529,7 +528,7 @@ async def check_all_nodes(
 @router.get("/hierarchy", summary="Récupérer la hiérarchie complète")
 async def get_hierarchy(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> Dict[str, Any]:
     """Récupère la hiérarchie complète des campus, départements et nœuds."""
     try:
@@ -544,7 +543,7 @@ async def get_hierarchy(
 @router.get("/stats/aggregated", summary="Récupérer les statistiques agrégées")
 async def get_aggregated_stats(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> Dict[str, Any]:
     """Récupère les statistiques agrégées de tous les nœuds."""
     try:
@@ -561,7 +560,7 @@ async def get_node_alerts(
     node_id: int,
     limit: int = 100,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> List[Dict[str, Any]]:
     """Récupère les alertes d'un nœud spécifique."""
     try:
@@ -577,7 +576,7 @@ async def get_node_alerts(
 async def start_node_monitoring(
     node_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> Dict[str, str]:
     """Démarre la surveillance d'un nœud spécifique."""
     try:
@@ -600,7 +599,7 @@ async def start_node_monitoring(
 @router.post("/nodes/{node_id}/monitor/stop", summary="Arrêter la surveillance d'un nœud")
 async def stop_node_monitoring(
     node_id: int,
-    current_user: User = Depends(require_admin_capability("admin.nodes_manage"))
+    current_user: User = Depends(get_current_admin_user)
 ) -> Dict[str, str]:
     """Arrête la surveillance d'un nœud spécifique."""
     try:

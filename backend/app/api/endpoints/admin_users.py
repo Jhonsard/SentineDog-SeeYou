@@ -23,13 +23,12 @@ from app.core.auth_utils import (
     validate_password_policy,
 )
 from app.core.config import settings
-from app.core.dependencies import get_db
+from app.core.dependencies import get_current_admin_user, get_db
 from app.core.permissions import (
     ANALYST_ALLOWED_PERMISSIONS,
     ANALYST_DEFAULT_PERMISSIONS,
     normalize_role,
     parse_permissions,
-    require_admin_capability,
     sanitize_permissions,
 )
 from app.db.models import AccessRequest, AuditLog, PasswordResetToken, Site, User
@@ -254,7 +253,7 @@ def list_analysts(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     site_id = _site_id_of(db, current_user)
     base = db.query(User).filter(~User.role.in_(["admin"]))
@@ -298,7 +297,7 @@ def list_analysts(
 def export_analysts(
     format: str = Query(default="csv", pattern="^(csv|json)$"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> Response:
     site_id = _site_id_of(db, current_user)
     base = db.query(User).filter(~User.role.in_(["admin"]))
@@ -350,7 +349,7 @@ def create_analyst(
     payload: AnalystCreate,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     email_value = str(payload.email).strip().lower()
     _check_email_unique(db, email_value)
@@ -403,7 +402,7 @@ def bulk_update_analysts(
     payload: AnalystBulkUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     updated = 0
     skipped = 0
@@ -436,7 +435,7 @@ def bulk_update_analysts(
 def get_analyst(
     analyst_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     site_id = _site_id_of(db, current_user)
     user = _get_analyst_or_refuse(db, analyst_id, site_id)
@@ -473,7 +472,7 @@ def update_analyst(
     payload: AnalystUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     site_id = _site_id_of(db, current_user)
     user = _get_analyst_or_refuse(db, analyst_id, site_id)
@@ -497,7 +496,7 @@ def set_analyst_active(
     payload: AnalystActiveUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     site_id = _site_id_of(db, current_user)
     user = _get_analyst_or_refuse(db, analyst_id, site_id)
@@ -522,7 +521,7 @@ def delete_analyst(
     analyst_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     site_id = _site_id_of(db, current_user)
     user = _get_analyst_or_refuse(db, analyst_id, site_id)
@@ -539,7 +538,7 @@ def reset_analyst_password(
     analyst_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     site_id = _site_id_of(db, current_user)
     user = _get_analyst_or_refuse(db, analyst_id, site_id)
@@ -571,7 +570,7 @@ def revoke_analyst_sessions(
     analyst_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     site_id = _site_id_of(db, current_user)
     user = _get_analyst_or_refuse(db, analyst_id, site_id)
@@ -586,7 +585,7 @@ def unlock_analyst(
     analyst_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     site_id = _site_id_of(db, current_user)
     user = _get_analyst_or_refuse(db, analyst_id, site_id)
@@ -604,7 +603,7 @@ def update_analyst_permissions(
     payload: AnalystPermissionsUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.manage_analysts")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     site_id = _site_id_of(db, current_user)
     user = _get_analyst_or_refuse(db, analyst_id, site_id)
@@ -691,7 +690,7 @@ def list_access_requests(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.access_requests")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     site_id = _site_id_of(db, current_user)
     query = db.query(AccessRequest)
@@ -770,7 +769,7 @@ def accept_access_request(
     request: Request,
     payload: Optional[AccessRequestDecision] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.access_requests")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     return _decide_access_request(db, request, request_id, "accepted", payload.reason if payload else None, current_user)
 
@@ -781,7 +780,7 @@ def reject_access_request(
     request: Request,
     payload: Optional[AccessRequestDecision] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.access_requests")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     return _decide_access_request(db, request, request_id, "rejected", payload.reason if payload else None, current_user)
 
@@ -798,7 +797,7 @@ def list_audit_logs(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin_capability("admin.audit_view")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     site_id = _site_id_of(db, current_user)
     query = db.query(AuditLog)

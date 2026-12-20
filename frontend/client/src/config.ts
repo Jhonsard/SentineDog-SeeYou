@@ -17,15 +17,6 @@ export const API_ENDPOINTS = {
     PUBLIC: `${API_BASE_URL}/api/${API_VERSION}/site/public`,
     INFO: `${API_BASE_URL}/api/${API_VERSION}/site`,
   },
-  ADMINS: {
-    LIST: `${API_BASE_URL}/api/${API_VERSION}/admins`,
-    DETAIL: (adminId: number) =>
-      `${API_BASE_URL}/api/${API_VERSION}/admins/${adminId}`,
-    ACTIVE: (adminId: number) =>
-      `${API_BASE_URL}/api/${API_VERSION}/admins/${adminId}/active`,
-    RESET_PASSWORD: (adminId: number) =>
-      `${API_BASE_URL}/api/${API_VERSION}/admins/${adminId}/reset-password`,
-  },
   AUTH: {
     TOKEN: `${API_BASE_URL}/api/${API_VERSION}/auth/token`,
     REGISTER: `${API_BASE_URL}/api/${API_VERSION}/auth/register`,

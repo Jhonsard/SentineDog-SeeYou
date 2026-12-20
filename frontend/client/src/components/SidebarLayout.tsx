@@ -20,7 +20,6 @@ import LogsHub from "../pages/LogsHub";
 import AssetsHub from "../pages/AssetsHub";
 import Settings from "../pages/Settings";
 import AnalystsManagement from "../pages/AnalystsManagement";
-import Administrators from "../pages/Administrators";
 import Account from "../pages/Account";
 import { useAuth } from "../contexts/AuthContext";
 import { useSite } from "../contexts/SiteContext";
@@ -56,7 +55,6 @@ type Tab =
   | "settings"
   | "profile"
   | "analysts"
-  | "admins"
   | "account"
   | "nodes";
 
@@ -73,7 +71,6 @@ const PAGE_TITLES: Record<Tab, string> = {
   settings: "Paramètres",
   profile: "Mon compte",
   analysts: "Gestion des analystes",
-  admins: "Administrateurs délégués",
   account: "Mon compte",
   nodes: "Nœuds",
 };
@@ -756,14 +753,6 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
               ) : (
                 <div className="p-6 text-xs text-muted-foreground">
                   Accès réservé à l'administrateur.
-                </div>
-              )
-            ) : currentTab === "admins" ? (
-              isAdmin && isPrimaryAdmin ? (
-                <Administrators />
-              ) : (
-                <div className="p-6 text-xs text-muted-foreground">
-                  Accès réservé à l'administrateur principal du site.
                 </div>
               )
             ) : currentTab === "account" ? (

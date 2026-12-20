@@ -1,7 +1,7 @@
 """Endpoints de pilotage du moteur d'acquisition réseau (sniffer + processeur)."""
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from app.core.permissions import require_admin_capability
+from app.core.dependencies import get_current_admin_user
 from app.db.models import User
 from app.engine.controller import EngineController
 
@@ -21,7 +21,7 @@ def _get_engine(request: Request) -> EngineController:
 @router.get("/status", summary="État du moteur de capture réseau")
 async def engine_status(
     request: Request,
-    current_user: User = Depends(require_admin_capability("admin.engine_control")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict:
     return _get_engine(request).status()
 
@@ -29,7 +29,7 @@ async def engine_status(
 @router.post("/sniffer/start", summary="Armer la capture réseau (démarre le sniffer)")
 async def start_sniffer(
     request: Request,
-    current_user: User = Depends(require_admin_capability("admin.engine_control")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict:
     return await _get_engine(request).start_sniffer()
 
@@ -37,6 +37,6 @@ async def start_sniffer(
 @router.post("/sniffer/stop", summary="Désarmer la capture réseau")
 async def stop_sniffer(
     request: Request,
-    current_user: User = Depends(require_admin_capability("admin.engine_control")),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict:
     return await _get_engine(request).stop_sniffer()

@@ -51,7 +51,7 @@ interface AppSidebarProps {
 export function AppSidebar({ activeKey, onSelect }: AppSidebarProps) {
   const { setOpenMobile } = useSidebar();
   const { logout, role } = useAuth();
-  const { siteName, isPrimaryAdmin } = useSite();
+  const { siteName } = useSite();
   const isAdmin = role === "admin";
   const navGroups = NAV_GROUPS.map((group) =>
     group.title === "Administration" && isAdmin
@@ -60,9 +60,6 @@ export function AppSidebar({ activeKey, onSelect }: AppSidebarProps) {
           items: [
             ...group.items,
             { key: "analysts", label: "Gestion des analystes" },
-            ...(isPrimaryAdmin
-              ? [{ key: "admins", label: "Administrateurs délégués" }]
-              : []),
           ],
         }
       : { title: group.title, items: [...group.items] },
