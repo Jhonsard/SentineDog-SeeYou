@@ -67,11 +67,6 @@ const DEFAULT_APP_SETTINGS = {
   twoFactorAuth: false,
   ipWhitelist: "",
 
-  // Network Settings
-  apiEndpoint: API_BASE_URL,
-  websocketEndpoint: API_ENDPOINTS.WEBSOCKET.ALERTS as string,
-  networkInterface: "eth0",
-
   // Database Settings
   retentionPeriod: 90,
   backupFrequency: "daily",
@@ -134,6 +129,71 @@ export default function Settings() {
   });
 
   const [isSaving, setIsSaving] = useState(false);
+
+  // Network interface state
+  const [interfaces, setInterfaces] = useState<{ name: string; operstate: string; ipv4: string }[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [currentInterface, setCurrentInterface] = useState<string | null>(null);
+  const [applyingIface, setApplyingIface] = useState(false);
+
+  const refreshInterfaces = async () => {
+    setLoading(true);
+    setLoaded(false);
+    try {
+      const token = localStorage.getItem("jwt_token");
+      const response = await fetch(`${API_BASE_URL}/api/v1/interface/list`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+      });
+      const data = await response.json();
+      setInterfaces(data.interfaces || []);
+      setCurrentInterface(data.current || null);
+    } catch (error) {
+      console.error("Error fetching interfaces:", error);
+      toast.error("Impossible de charger les interfaces");
+    } finally {
+      setLoading(false);
+      setLoaded(true);
+    }
+  };
+
+  const applyInterface = async (name: string) => {
+    if (!name || name === currentInterface) {
+      return;
+    }
+    setApplyingIface(true);
+    try {
+      const token = localStorage.getItem("jwt_token");
+      const response = await fetch(`${API_BASE_URL}/api/v1/interface/select`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        toast.error(data.detail ?? "Impossible de changer l'interface");
+        refreshInterfaces();
+        return;
+      }
+      if (data.confirmed === false) {
+        toast.info("Interface enregistrée : moteur non confirmé (capture inactif).");
+      } else {
+        toast.success(`Interface ${data.new} appliquée et confirmée.`);
+      }
+      await refreshInterfaces();
+    } catch {
+      toast.error("Erreur réseau lors du changement d'interface");
+    } finally {
+      setApplyingIface(false);
+    }
+  };
 
   const handleSave = async () => {
     setIsSaving(true);
@@ -263,10 +323,16 @@ export default function Settings() {
     fetchEmailConfig();
   }, []);
 
+  // Fetch interfaces on mount
+  useEffect(() => {
+    refreshInterfaces();
+  }, []);
+
   // ===== Agent IA (Intelligence Artificielle) =====
   const {
     status: aiStatus,
     aiModeEnabled,
+    engineRunning,
     rlManualMode,
     rlManualLearningEnabled,
     isLoading: aiLoading,
@@ -286,7 +352,7 @@ export default function Settings() {
 
   const handleToggleAiMode = useCallback(
     (v: boolean) => {
-      toggleAiMode(v);
+      void toggleAiMode(v);
     },
     [toggleAiMode],
   );
@@ -722,6 +788,10 @@ export default function Settings() {
                   placeholder="admin@example.com"
                   className="bg-card border-input text-foreground text-sm"
                 />
+                <p className="text-[10px] text-muted-foreground opacity-80">
+                  Synchronisé avec le compte administrateur : les e-mails d'alertes
+                  sont envoyés à cette adresse.
+                </p>
               </div>
               <div className="flex flex-wrap gap-2 pt-2">
                 <Button
@@ -822,14 +892,9 @@ export default function Settings() {
                   API Endpoint
                 </Label>
                 <Input
-                  value={appSettings.apiEndpoint}
-                  onChange={(e) =>
-                    setAppSettings({
-                      ...appSettings,
-                      apiEndpoint: e.target.value,
-                    })
-                  }
-                  className="bg-card border-input text-foreground text-sm"
+                  value={API_BASE_URL}
+                  readOnly
+                  className="bg-card border-input text-foreground text-sm opacity-70"
                 />
               </div>
               <div className="space-y-2">
@@ -837,31 +902,78 @@ export default function Settings() {
                   WebSocket Endpoint
                 </Label>
                 <Input
-                  value={appSettings.websocketEndpoint}
-                  onChange={(e) =>
-                    setAppSettings({
-                      ...appSettings,
-                      websocketEndpoint: e.target.value,
-                    })
-                  }
-                  className="bg-card border-input text-foreground text-sm"
+                  value={API_ENDPOINTS.WEBSOCKET.ALERTS as string}
+                  readOnly
+                  className="bg-card border-input text-foreground text-sm opacity-70"
                 />
               </div>
               <div className="space-y-2">
                 <Label className="text-xs text-muted-foreground">
                   Network Interface
                 </Label>
-                <Input
-                  value={appSettings.networkInterface}
-                  onChange={(e) =>
-                    setAppSettings({
-                      ...appSettings,
-                      networkInterface: e.target.value,
-                    })
-                  }
-                  className="bg-card border-input text-foreground text-sm"
-                />
+                <div className="relative">
+                  <select
+                    id="network-interface"
+                    value={currentInterface ?? ""}
+                    onChange={(e) => void applyInterface(e.target.value)}
+                    disabled={applyingIface}
+                    className="bg-card border-input text-foreground w-full rounded-md border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+                  >
+                    <option value="" disabled>
+                      {loading ? "Chargement..." : "Sélectionner une interface"}
+                    </option>
+                    {interfaces.length === 0 && !loading && (
+                      <option value="" disabled>
+                        Aucune interface détectée
+                      </option>
+                    )}
+                    {interfaces.map((iface) => (
+                      <option
+                        key={iface.name}
+                        value={iface.name}
+                        disabled={iface.operstate === "down"}
+                      >
+                        {iface.name} — {iface.operstate === "up" ? "Active" : "Inactive"} — {iface.ipv4 || "Aucune adresse IPv4"}
+                        {iface.name === currentInterface ? " (en service)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                  {loading && (
+                    <span className="absolute right-2 top-1/2 -translate-y-1/2 spinner spinner-sm text-muted-foreground">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    </span>
+                  )}
+                </div>
               </div>
+
+              {/* Boutons d'action */}
+              <div className="flex gap-2 pt-2">
+                <Button
+                  size="sm"
+                  className="gap-2"
+                  onClick={refreshInterfaces}
+                  disabled={loading}
+                >
+                  <RefreshCw className="h-3 w-3" /> Rafraîchir
+                </Button>
+              </div>
+
+              {loading && (
+                <p className="text-xs text-muted-foreground">Détection d'interfaces en cours...</p>
+              )}
+
+              {!loaded && interfaces.length === 0 && !loading && (
+                <p className="text-xs text-muted-foreground">
+                  Aucune interface réseau détectée. Vérifiez les permissions ou le matériel.
+                </p>
+              )}
+
+              {currentInterface && (
+                <p className="text-xs text-muted-foreground">
+                  Interface réellement utilisée par le moteur de capture :{" "}
+                  <code className="font-data-mono text-sm">{currentInterface}</code>
+                </p>
+              )}
             </CardContent>
           </Card>
 
@@ -968,11 +1080,16 @@ export default function Settings() {
                   <p className="text-[10px] text-muted-foreground opacity-80">
                     Active les décisions automatiques du modèle RL
                   </p>
+                  {!engineRunning && !aiModeEnabled && (
+                    <p className="text-[10px] text-muted-foreground opacity-80">
+                      Le moteur de capture doit être démarré pour activer l'agent.
+                    </p>
+                  )}
                 </div>
                 <Switch
                   checked={aiModeEnabled}
                   onCheckedChange={handleToggleAiMode}
-                  disabled={aiLoading || aiBusy}
+                  disabled={aiLoading || aiBusy || (!aiModeEnabled && !engineRunning)}
                 />
               </div>
 

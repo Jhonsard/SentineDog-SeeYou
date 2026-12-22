@@ -283,9 +283,16 @@ async def app_lifespan(app: FastAPI):
         _db = SessionLocal()
         try:
             _site = _db.query(Site).order_by(Site.id.asc()).first()
-            if _site is not None and _site.network_interface and validate_iface(_site.network_interface):
-                settings.NETWORK_INTERFACE = _site.network_interface
-                logger.info("Interface réseau restaurée depuis la base : %s", settings.NETWORK_INTERFACE)
+            if _site is not None and _site.network_interface:
+                if validate_iface(_site.network_interface):
+                    settings.NETWORK_INTERFACE = _site.network_interface
+                    logger.info("Interface réseau restaurée depuis la base : %s", settings.NETWORK_INTERFACE)
+                else:
+                    logger.warning(
+                        "Interface persistante %s indisponible au démarrage ; "
+                        "repli sur la valeur configurée %s.",
+                        _site.network_interface, settings.NETWORK_INTERFACE,
+                    )
         finally:
             _db.close()
     except Exception as exc:
@@ -327,12 +334,11 @@ async def app_lifespan(app: FastAPI):
     engine_ctl = EngineController(packet_queue=packet_queue, processor=processor, sniffer=sniffer)
     app.state.engine = engine_ctl
     await engine_ctl.start_processor()
-    if getattr(settings, "SNIFFER_AUTOSTART", False):
-        await engine_ctl.start_sniffer()
-    else:
-        logger.info(
-            "Sniffer réseau en attente : armez-le via POST /api/v1/engine/sniffer/start."
-        )
+    # Aucune capture avant l'action explicite de l'administrateur :
+    # le sniffer n'est jamais demarre automatiquement au lancement.
+    logger.info(
+        "Sniffer réseau en attente : armez-le via POST /api/v1/engine/sniffer/start."
+    )
 
     # Phase 6 : planification périodique de l'expiration des règles (mitigation_service.expire)
     # Tâche en arrière-plan qui s'exécute toutes les 60 secondes
@@ -350,6 +356,10 @@ async def app_lifespan(app: FastAPI):
             logger.info("Decision Tree charge (%d caracteristiques).", stats["feature_count"])
         else:
             logger.warning("Decision Tree indisponible : %s", stats["degrade_reason"])
+        # L'agent ne peut pas rester actif sans moteur de capture demarre.
+        if not engine_ctl.sniffer_running and getattr(_ai_service, "ai_mode_enabled", False):
+            _ai_service.set_mode(ai_mode_enabled=False)
+            logger.info("Mode Agent IA desactive au demarrage : moteur de capture arrete.")
     except Exception as exc:
         logger.warning("Agent Decision Tree non disponible au demarrage : %s", exc)
         app.state.ai_service = None

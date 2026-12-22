@@ -26,6 +26,18 @@ class EmailService:
         self.sender_email = settings.SMTP_SENDER_EMAIL
         self.admin_email = settings.ADMIN_EMAIL
     
+    def _resolve_recipient(self) -> Optional[str]:
+        """Destinataire par défaut : Admin Email synchronisé avec la table `users`.
+
+        La valeur en base (modifiable via l'interface) est prioritaire ; à
+        défaut, on retombe sur la valeur en mémoire / .env.
+        """
+        try:
+            from app.core.admin_email import current_admin_email
+            return current_admin_email() or self.admin_email
+        except Exception:
+            return self.admin_email
+
     def is_configured(self) -> bool:
         """Vérifie si les paramètres SMTP d'envoi sont renseignés."""
         return all([
@@ -56,7 +68,7 @@ class EmailService:
         Returns:
             True si l'email a été envoyé avec succès, False sinon
         """
-        recipient = to_email or self.admin_email
+        recipient = to_email or self._resolve_recipient()
         if not self.is_configured() or not recipient:
             logger.warning("Service SMTP ou destinataire non configuré - email non envoyé")
             return False
@@ -443,7 +455,7 @@ IDS-IPS ULPGL - Système de Détection et Prévention d'Intrusion
         reason: Optional[str],
     ) -> bool:
         """Notifie l'administrateur d'une nouvelle demande d'accès (au plus une fois)."""
-        admin_email = self.admin_email
+        admin_email = self._resolve_recipient()
         if not admin_email:
             return False
         subject = "Nouvelle demande d'acces analyste"

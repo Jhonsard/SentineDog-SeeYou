@@ -17,6 +17,7 @@ from app.db.models import Alert, User, BlockedRule
 from app.engine.firewall import firewall_manager
 from app.services.websocket_manager import websocket_manager
 from app.services.threat_detector import threat_detector
+from app.services.mitigation_service import mitigation_service, MitigationError
 from app.core.auth_utils import authenticate_websocket, get_user_from_ws_token, validate_websocket_origin
 from app.core.jwt_manager import jwt_key_manager
 
@@ -75,9 +76,14 @@ async def get_banned_hosts(
                 "source_ip": alert.source_ip,
                 "alert_type": alert.alert_type,
                 "timestamp_block": alert.timestamp.isoformat() if alert.timestamp else None,
-                "reason": f"Bloqué via Console (ID #{alert.id})",
+                "reason": (
+                    f"Blocage manuel (opérateur) - Alerte #{alert.id}"
+                    if alert.is_manual_block
+                    else f"Bloqué via Console (ID #{alert.id})"
+                ),
                 "source": "ALERT",
                 "status": "BLOCKED",
+                "record_type": "alert",
             })
 
         # 2. Règles de blocage (source: AUTO_SCORE, AI, MANUAL, MCP via MitigationService)
@@ -102,6 +108,9 @@ async def get_banned_hosts(
                 "reason": f"{rule.source} - {rule.reason or 'Sans motif'}",
                 "source": rule.source,
                 "status": rule.status,
+                "record_type": "rule",
+                "rule_id": rule.id,
+                "review_status": rule.review_status,
             })
 
         # Trier par timestamp décroissant
@@ -261,6 +270,20 @@ async def unblock_ip_address(
         if firewall_success:
             if alert:
                 alert.is_blocked = False
+            # Annule aussi les règles de mitigation encore ACTIVE pour cette IP
+            # (blocage agent IA, système AUTO_SCORE, manuel ou MCP).
+            active_rules = (
+                db.query(BlockedRule)
+                .filter(BlockedRule.ip_address == ip_address, BlockedRule.status == "ACTIVE")
+                .all()
+            )
+            for rule in active_rules:
+                try:
+                    await mitigation_service.cancel(rule.id, actor=current_user.username)
+                except MitigationError:
+                    rule.status = "CANCELLED"
+                    if rule.review_status == "A_REVOIR":
+                        rule.review_status = "DEBLOQUE"
             db.commit()
             return {"status": "success", "message": f"L'adresse IP {ip_address} a été réintégrée au trafic réseau."}
         else:

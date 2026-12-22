@@ -28,6 +28,7 @@ from app.services.risk_signals import (
 from app.services.flow_aggregator import flow_aggregator
 from app.ml.tree_runtime import tree_runtime
 from app.core.engine_state import engine_state
+from app.core import runtime_ai
 
 router = APIRouter(prefix="/ai", tags=["Intelligence Artificielle"])
 
@@ -70,6 +71,7 @@ class StatusResponse(BaseModel):
     detector_threshold: Optional[float] = None
     detector_degrade_reason: Optional[str] = None
     rl_model_loaded: bool = False             # conserve pour le frontend, toujours False
+    engine_running: bool = False              # l'agent ne peut etre actif que si le moteur tourne
 
 
 class AlignmentResponse(BaseModel):
@@ -213,13 +215,22 @@ async def ai_decision(
     )
 
 
+def _engine_is_running(request: Request) -> bool:
+    engine_ctl = getattr(request.app.state, "engine", None)
+    if engine_ctl is not None:
+        return bool(engine_ctl.sniffer_running)
+    return bool(engine_state.sniffer_running)
+
+
 @router.get("/status", response_model=StatusResponse, summary="Statut du module IA")
 async def ai_status(
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
 ):
     det = tree_runtime.get_stats()
     loaded = bool(det["model_loaded"])
+    rt = runtime_ai.get_state()
     return StatusResponse(
         model_loaded=loaded,
         model_version=det["model_version"],
@@ -229,36 +240,49 @@ async def ai_status(
         observation_version="tree-1.0",
         features_count=det["feature_count"],
         total_decisions=det["total_predictions"],
-        ai_mode_enabled=getattr(_ai_service, "ai_mode_enabled", False),
-        rl_manual_mode=getattr(_ai_service, "rl_manual_mode", False),
+        ai_mode_enabled=bool(rt.get("ai_mode_enabled", False)),
+        rl_manual_mode=bool(rt.get("rl_manual_mode", False)),
         rl_manual_mode_learning_enabled=False,
         detector_model="decision_tree.joblib",
         detector_loaded=loaded,
         detector_threshold=det["threshold"],
         detector_degrade_reason=det["degrade_reason"] or None,
         rl_model_loaded=False,
+        engine_running=_engine_is_running(request),
     )
 
 
 @router.post("/mode", response_model=StatusResponse, summary="Activer/désactiver le mode Agent IA et le mode manuel")
 async def ai_set_mode(
+    request: Request,
     payload: AIModeRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
 ):
     # L'agent ne peut etre active que si le moteur de capture est en cours.
     # La desactivation reste toujours autorisee.
-    if payload.ai_mode_enabled and not engine_state.sniffer_running:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Le moteur de capture n'est pas démarré. Démarrez-le via POST /api/v1/engine/sniffer/start avant d'activer l'agent.",
-        )
+    if payload.ai_mode_enabled:
+        if not _engine_is_running(request):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Le moteur de capture n'est pas démarré. Démarrez-le avant d'activer l'agent.",
+            )
+        # Le modele reellement selectionne cote backend (Decision Tree) doit etre charge.
+        stats = tree_runtime.get_stats()
+        if not stats["model_loaded"]:
+            tree_runtime.reload()
+            stats = tree_runtime.get_stats()
+        if not stats["model_loaded"]:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Le modèle sélectionné (Decision Tree) est indisponible : {stats.get('degrade_reason') or 'inconnu'}",
+            )
 
     _ai_service.set_mode(
         ai_mode_enabled=payload.ai_mode_enabled,
         rl_manual_mode=payload.rl_manual_mode,
     )
-    return await ai_status(db, current_user)
+    return await ai_status(request, db, current_user)
 
 
 @router.get("/alignment", response_model=AlignmentResponse, summary="Alignement features backend ↔ Decision Tree")

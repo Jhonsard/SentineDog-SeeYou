@@ -71,6 +71,10 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/api/${API_VERSION}/alerts/${alertId}/unban`,
     STATS_HISTORY: `${API_BASE_URL}/api/${API_VERSION}/alerts/stats/history`,
   },
+  MITIGATIONS: {
+    CANCEL: (ruleId: number) =>
+      `${API_BASE_URL}/api/${API_VERSION}/mitigations/${ruleId}/cancel`,
+  },
   EMAIL: {
     CONFIG: `${API_BASE_URL}/api/${API_VERSION}/email/config`,
     TEST: `${API_BASE_URL}/api/${API_VERSION}/email/test`,

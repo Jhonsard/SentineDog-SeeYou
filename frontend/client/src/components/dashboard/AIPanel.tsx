@@ -30,6 +30,7 @@ export function AIPanel() {
     status,
     aiModeEnabled,
     aiTrained,
+    engineRunning,
     isLoading,
     isBusy,
     toggleAiMode,
@@ -46,9 +47,6 @@ export function AIPanel() {
               Agent IA
             </h3>
           </div>
-          <p className="mt-0.5 pl-6 text-[11px] text-muted-foreground">
-            Modèle d'apprentissage RL
-          </p>
         </div>
         <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
           {aiModeEnabled ? (
@@ -80,7 +78,7 @@ export function AIPanel() {
           </strong>
           <span className="text-[9px] leading-relaxed text-muted-foreground">
             {aiTrained
-              ? "Le modèle surveille le trafic en temps réel."
+              ? "Le modèle de surveillance temps réel."
               : "Le modèle n'est pas encore entraîné ou chargé."}
           </span>
         </div>
@@ -116,18 +114,24 @@ export function AIPanel() {
       <div className="mt-auto grid gap-2 px-[18px] py-[18px]">
         <Button
           type="button"
-          onClick={() => toggleAiMode()}
-          disabled={isBusy || isLoading}
+          onClick={() => {
+            void toggleAiMode();
+          }}
+          disabled={isBusy || isLoading || (!aiModeEnabled && !engineRunning)}
           className="w-full justify-between"
         >
           <span className="inline-flex items-center gap-2">
             {isBusy && (
               <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
             )}
-            {aiModeEnabled ? "Désactiver l'agent IA" : "Activer l'agent IA"}
+            {aiModeEnabled ? "Désactiver agent" : "Activer agent"}
           </span>
-          <span aria-hidden="true">→</span>
         </Button>
+        {!engineRunning && !aiModeEnabled && (
+          <p className="text-[10px] text-muted-foreground">
+            Démarrez le moteur de capture avant d'activer l'agent IA.
+          </p>
+        )}
         <Button
           type="button"
           variant="outline"
@@ -140,7 +144,7 @@ export function AIPanel() {
               className={`h-3.5 w-3.5 ${isBusy ? "animate-spin motion-reduce:animate-none" : ""}`}
               aria-hidden="true"
             />
-            Recharger le modèle
+            Recharger modèle
           </span>
         </Button>
       </div>

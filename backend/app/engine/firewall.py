@@ -133,45 +133,15 @@ class FirewallManager:
         return self._execute_system_command(check_cmd, log_failure_at_debug=True)
 
     async def _notify_block_failure(self, ip_address: str, reason: str, attempt: int) -> None:
+        """Journalise un échec persistant de blocage, sans créer d'alerte.
+
+        Les alertes sont réservées au trafic réseau capturé ; un échec iptables
+        est un évènement interne du backend.
         """
-        Remonte une alerte critique en cas d'échec persistant de blocage.
-        """
-        alert_data = {
-            "source_ip": ip_address,
-            "alert_type": "firewall_block_failure",
-            "description": f"Échec persistant du blocage iptables après {attempt} tentatives. Raison: {reason}",
-            "severity": "tres_critique",
-            "timestamp": time.time(),
-            "is_blocked": False,
-            "is_manual_block": False,
-            "validated_by_admin": False,
-            "event_count": 1,
-        }
-
-        if self.block_failure_callback:
-            try:
-                result = self.block_failure_callback(alert_data)
-                if asyncio.iscoroutine(result):
-                    await result
-                return
-            except Exception as e:
-                logger.error(f"Erreur callback échec blocage: {e}")
-
-        try:
-            from app.services.websocket_manager import websocket_manager
-            await websocket_manager.broadcast(alert_data)
-        except Exception as e:
-            logger.error(f"Erreur broadcast WebSocket alerte firewall: {e}")
-
-        try:
-            from app.core.dependencies import SessionLocal
-            from app.services.alert_manager import AlertManager
-            def _db_factory():
-                return SessionLocal()
-            am = AlertManager(db_session_factory=_db_factory)
-            am._sync_send_email_alert(alert_data)
-        except Exception as e:
-            logger.error(f"Erreur email alerte firewall: {e}")
+        logger.critical(
+            "Échec persistant du blocage iptables de %s après %d tentatives. Raison: %s",
+            ip_address, attempt, reason,
+        )
 
     async def block_ip(self, ip_address: str, reason: str = "Automatique") -> bool:
         """
@@ -292,7 +262,10 @@ class FirewallManager:
         """Retourne la liste des adresses IP actuellement bannies (alias pour MCP tools)."""
         return list(self.blocked_ips.keys())
 
-    async def detect_and_block_port_scan(self, src_ip: str, dst_ip: str, dst_port: int, protocol: str) -> Optional[str]:
+    # --- Détections heuristiques : signalent uniquement, ne bloquent JAMAIS. ---
+    # Le blocage est décidé après analyse par le DecisionEngine (score + agent IA).
+
+    async def detect_port_scan(self, src_ip: str, dst_ip: str, dst_port: int, protocol: str) -> Optional[str]:
         key = f"{src_ip}->{dst_ip}"
         tracker = self.port_scan_tracker[key]
         tracker["last_seen"] = time.time()
@@ -301,14 +274,12 @@ class FirewallManager:
         tracker["scanned_ports"].add(port_identifier)
 
         if len(tracker["scanned_ports"]) > self.PORT_SCAN_THRESHOLD:
-            reason = f"Port scan détecté: {len(tracker['scanned_ports'])} ports scannés"
-            success = await self.block_ip(src_ip, reason)
-            if success:
-                tracker["scanned_ports"].clear()
-                return f"IP {src_ip} bloquée pour scan de ports"
+            reason = f"Port scan détecté depuis {src_ip}: {len(tracker['scanned_ports'])} ports scannés"
+            tracker["scanned_ports"].clear()
+            return reason
         return None
 
-    async def detect_and_block_syn_flood(self, src_ip: str, dst_ip: str) -> Optional[str]:
+    async def detect_syn_flood(self, src_ip: str, dst_ip: str) -> Optional[str]:
         key = f"{src_ip}->{dst_ip}"
         current_time = time.time()
         timestamps = self.syn_flood_tracker[key]
@@ -319,14 +290,12 @@ class FirewallManager:
         timestamps.append(current_time)
 
         if len(timestamps) > self.SYN_FLOOD_THRESHOLD:
-            reason = f"SYN Flood détecté: {len(timestamps)} SYN/s"
-            success = await self.block_ip(src_ip, reason)
-            if success:
-                timestamps.clear()
-                return f"IP {src_ip} bloquée pour SYN Flood"
+            reason = f"SYN Flood détecté depuis {src_ip}: {len(timestamps)} SYN/s"
+            timestamps.clear()
+            return reason
         return None
 
-    async def detect_and_block_icmp_flood(self, src_ip: str, dst_ip: str) -> Optional[str]:
+    async def detect_icmp_flood(self, src_ip: str, dst_ip: str) -> Optional[str]:
         key = f"{src_ip}->{dst_ip}"
         current_time = time.time()
         timestamps = self.icmp_flood_tracker[key]
@@ -337,14 +306,12 @@ class FirewallManager:
         timestamps.append(current_time)
 
         if len(timestamps) > self.ICMP_FLOOD_THRESHOLD:
-            reason = f"ICMP Flood détecté: {len(timestamps)} ICMP/s"
-            success = await self.block_ip(src_ip, reason)
-            if success:
-                timestamps.clear()
-                return f"IP {src_ip} bloquée pour ICMP Flood"
+            reason = f"ICMP Flood détecté depuis {src_ip}: {len(timestamps)} ICMP/s"
+            timestamps.clear()
+            return reason
         return None
 
-    async def detect_and_block_rate_limit(self, src_ip: str, dst_ip: str) -> Optional[str]:
+    async def detect_rate_limit(self, src_ip: str, dst_ip: str) -> Optional[str]:
         key = f"{src_ip}->{dst_ip}"
         current_time = time.time()
         timestamps = self.rate_limiter[key]
@@ -355,38 +322,32 @@ class FirewallManager:
         timestamps.append(current_time)
 
         if len(timestamps) > self.RATE_LIMIT_THRESHOLD:
-            reason = f"Rate limit dépassé: {len(timestamps)} connexions/min"
-            success = await self.block_ip(src_ip, reason)
-            if success:
-                timestamps.clear()
-                return f"IP {src_ip} bloquée pour rate limit excessif"
+            reason = f"Rate limit dépassé depuis {src_ip}: {len(timestamps)} connexions/min"
+            timestamps.clear()
+            return reason
         return None
 
     async def detect_null_scan(self, src_ip: str, dst_ip: str, flags: int) -> Optional[str]:
         if flags == 0:
-            reason = "TCP NULL scan détecté (flags = 0)"
-            success = await self.block_ip(src_ip, reason)
-            if success:
-                return f"IP {src_ip} bloquée pour NULL scan"
+            return f"TCP NULL scan détecté depuis {src_ip} (flags = 0)"
         return None
 
     async def detect_xmas_scan(self, src_ip: str, dst_ip: str, flags: int) -> Optional[str]:
         if (flags & 0x01) and (flags & 0x08) and (flags & 0x20):
-            reason = "TCP XMAS scan détecté (FIN, PSH, URG flags)"
-            success = await self.block_ip(src_ip, reason)
-            if success:
-                return f"IP {src_ip} bloquée pour XMAS scan"
+            return f"TCP XMAS scan détecté depuis {src_ip} (FIN, PSH, URG flags)"
         return None
 
     async def detect_fin_scan(self, src_ip: str, dst_ip: str, flags: int) -> Optional[str]:
         if flags == 0x01:
-            reason = "TCP FIN scan détecté (FIN flag only)"
-            success = await self.block_ip(src_ip, reason)
-            if success:
-                return f"IP {src_ip} bloquée pour FIN scan"
+            return f"TCP FIN scan détecté depuis {src_ip} (FIN flag only)"
         return None
 
-    async def apply_advanced_firewall_rules(self, packet_info: Dict[str, Any]) -> Optional[str]:
+    async def detect_heuristic_attacks(self, packet_info: Dict[str, Any]) -> Optional[str]:
+        """Retourne un message si une attaque heuristique est détectée.
+
+        Aucun blocage ici : le processeur crée une alerte et le DecisionEngine
+        décide ensuite (blocage seulement si le score et l'agent IA le permettent).
+        """
         src_ip = packet_info.get("src_ip")
         dst_ip = packet_info.get("dst_ip")
         protocol = packet_info.get("protocol")
@@ -416,34 +377,34 @@ class FirewallManager:
                 return fin_result
 
             if flags & 0x02:
-                syn_result = await self.detect_and_block_syn_flood(src_ip, dst_ip)
+                syn_result = await self.detect_syn_flood(src_ip, dst_ip)
                 if syn_result:
                     return syn_result
 
             if dst_port:
-                port_scan_result = await self.detect_and_block_port_scan(src_ip, dst_ip, dst_port, "TCP")
+                port_scan_result = await self.detect_port_scan(src_ip, dst_ip, dst_port, "TCP")
                 if port_scan_result:
                     return port_scan_result
 
-            rate_result = await self.detect_and_block_rate_limit(src_ip, dst_ip)
+            rate_result = await self.detect_rate_limit(src_ip, dst_ip)
             if rate_result:
                 return rate_result
 
         elif protocol == "UDP" and dst_port:
-            port_scan_result = await self.detect_and_block_port_scan(src_ip, dst_ip, dst_port, "UDP")
+            port_scan_result = await self.detect_port_scan(src_ip, dst_ip, dst_port, "UDP")
             if port_scan_result:
                 return port_scan_result
 
-            rate_result = await self.detect_and_block_rate_limit(src_ip, dst_ip)
+            rate_result = await self.detect_rate_limit(src_ip, dst_ip)
             if rate_result:
                 return rate_result
 
         elif protocol == "ICMP":
-            icmp_result = await self.detect_and_block_icmp_flood(src_ip, dst_ip)
+            icmp_result = await self.detect_icmp_flood(src_ip, dst_ip)
             if icmp_result:
                 return icmp_result
 
-            rate_result = await self.detect_and_block_rate_limit(src_ip, dst_ip)
+            rate_result = await self.detect_rate_limit(src_ip, dst_ip)
             if rate_result:
                 return rate_result
 

@@ -24,7 +24,7 @@ async def test_firewall_rules():
         "protocol": "TCP",
         "flags": 0  # NULL scan
     }
-    result = await firewall_manager.apply_advanced_firewall_rules(packet_info)
+    result = await firewall_manager.detect_heuristic_attacks(packet_info)
     if result:
         print(f"✓ NULL scan détecté: {result}")
         tests_passed += 1
@@ -44,7 +44,7 @@ async def test_firewall_rules():
         "protocol": "TCP",
         "flags": 0x29  # FIN, PSH, URG flags
     }
-    result = await firewall_manager.apply_advanced_firewall_rules(packet_info)
+    result = await firewall_manager.detect_heuristic_attacks(packet_info)
     if result:
         print(f"✓ XMAS scan détecté: {result}")
         tests_passed += 1
@@ -64,7 +64,7 @@ async def test_firewall_rules():
         "protocol": "TCP",
         "flags": 0x01  # FIN flag only
     }
-    result = await firewall_manager.apply_advanced_firewall_rules(packet_info)
+    result = await firewall_manager.detect_heuristic_attacks(packet_info)
     if result:
         print(f"✓ FIN scan détecté: {result}")
         tests_passed += 1
@@ -86,7 +86,7 @@ async def test_firewall_rules():
             "dst_port": port,
             "flags": 0x02  # SYN
         }
-        result = await firewall_manager.apply_advanced_firewall_rules(packet_info)
+        result = await firewall_manager.detect_heuristic_attacks(packet_info)
         if result:
             print(f"✓ Port scan détecté: {result}")
             tests_passed += 1
@@ -108,7 +108,7 @@ async def test_firewall_rules():
             "protocol": "TCP",
             "flags": 0x02  # SYN
         }
-        result = await firewall_manager.apply_advanced_firewall_rules(packet_info)
+        result = await firewall_manager.detect_heuristic_attacks(packet_info)
         if result:
             print(f"✓ SYN Flood détecté: {result}")
             tests_passed += 1
@@ -129,7 +129,7 @@ async def test_firewall_rules():
             "dst_ip": "10.0.0.1",
             "protocol": "ICMP"
         }
-        result = await firewall_manager.apply_advanced_firewall_rules(packet_info)
+        result = await firewall_manager.detect_heuristic_attacks(packet_info)
         if result:
             print(f"✓ ICMP Flood détecté: {result}")
             tests_passed += 1
@@ -151,7 +151,7 @@ async def test_firewall_rules():
             "protocol": "TCP",
             "dst_port": 80
         }
-        result = await firewall_manager.apply_advanced_firewall_rules(packet_info)
+        result = await firewall_manager.detect_heuristic_attacks(packet_info)
         if result:
             print(f"✓ Rate limit dépassé: {result}")
             tests_passed += 1
@@ -172,7 +172,7 @@ async def test_firewall_rules():
         "protocol": "TCP",
         "flags": 0  # NULL scan
     }
-    result = await firewall_manager.apply_advanced_firewall_rules(packet_info)
+    result = await firewall_manager.detect_heuristic_attacks(packet_info)
     if not result:
         print("✓ IP locale ignorée (non bloquée)")
         tests_passed += 1
@@ -189,7 +189,7 @@ async def test_firewall_rules():
             "protocol": "UDP",
             "dst_port": port
         }
-        result = await firewall_manager.apply_advanced_firewall_rules(packet_info)
+        result = await firewall_manager.detect_heuristic_attacks(packet_info)
         if result:
             print(f"✓ UDP port scan détecté: {result}")
             tests_passed += 1

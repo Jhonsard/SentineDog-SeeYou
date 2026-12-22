@@ -58,7 +58,8 @@ class TestFirewallHardening(unittest.TestCase):
         self.assertEqual(args, ["sudo", "iptables", "-C", "INPUT", "-s", "192.0.2.1", "-j", "DROP"])
 
     @patch('app.engine.firewall.subprocess.run')
-    def test_critical_alert_on_persistent_failure(self, mock_run):
+    def test_no_alert_on_persistent_failure(self, mock_run):
+        """Un échec iptables est journalisé seulement, sans alerte réseau."""
         mock_run.return_value.returncode = 1
         mock_run.return_value.stderr = "Permission denied"
         
@@ -68,12 +69,7 @@ class TestFirewallHardening(unittest.TestCase):
         result = run_async(self.fm.block_ip("192.0.2.1", "test"))
         
         self.assertFalse(result)
-        callback.assert_called_once()
-        alert = callback.call_args[0][0]
-        self.assertEqual(alert["source_ip"], "192.0.2.1")
-        self.assertEqual(alert["alert_type"], "firewall_block_failure")
-        self.assertEqual(alert["severity"], "tres_critique")
-        self.assertIn("3 tentatives", alert["description"])
+        callback.assert_not_called()
 
     @patch('app.engine.firewall.subprocess.run')
     def test_unblock_ip(self, mock_run):

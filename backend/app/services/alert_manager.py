@@ -42,10 +42,14 @@ class AlertManager:
             if last is not None and (now - last) <= silence:
                 logger.info("Alerte e-mail ignorée (skipped, 1 mail par IP et par incident): ip=%s", source_ip)
                 return
+        # L'Admin Email est synchronisé avec la table `users` : résolution à
+        # l'envoi pour qu'un changement via l'interface soit effectif.
+        from app.core.admin_email import current_admin_email
+        admin_email = current_admin_email()
         required_configs = [
-            settings.SMTP_SERVER, settings.SMTP_PORT, 
-            settings.SMTP_USERNAME, settings.SMTP_PASSWORD, 
-            settings.ADMIN_EMAIL, settings.SMTP_SENDER_EMAIL
+            settings.SMTP_SERVER, settings.SMTP_PORT,
+            settings.SMTP_USERNAME, settings.SMTP_PASSWORD,
+            admin_email, settings.SMTP_SENDER_EMAIL
         ]
         if not all(required_configs):
             logger.warning("Sous-système SMTP inactif: paramètres manquants.")
@@ -54,7 +58,7 @@ class AlertManager:
         message = MIMEMultipart("alternative")
         message["Subject"] = f"[IDS/IPS CRITICAL] {alert_data.get('alert_type', 'Anomalie')}"
         message["From"] = settings.SMTP_SENDER_EMAIL
-        message["To"] = settings.ADMIN_EMAIL
+        message["To"] = admin_email
 
         # --- Génération du contenu Texte et HTML (Issu du Script 8) ---
         text_content = "Une alerte de sécurité a été détectée :\n\n"
@@ -69,7 +73,7 @@ class AlertManager:
         message.attach(MIMEText(text_content, "plain", "utf-8"))
         message.attach(MIMEText(html_content, "html", "utf-8"))
 
-        result = smtp_client.send_message(message, settings.ADMIN_EMAIL)
+        result = smtp_client.send_message(message, admin_email)
         if result.ok:
             with self._email_limit_lock:
                 self._email_last_sent[source_ip] = time.time()
@@ -99,8 +103,33 @@ class AlertManager:
 
         await asyncio.to_thread(_write)
 
+    # Types d'evenements internes du backend qui ne sont PAS du trafic reseau.
+    # Ils sont refuses pour que la base, l'interface et le modele ne recoivent
+    # que des alertes issues de paquets capturse.
+    _NON_TRAFFIC_ALERT_TYPES = {
+        "protected_ip_block_refused",
+        "firewall_block_failure",
+    }
+
+    @classmethod
+    def _is_network_traffic_alert(cls, alert_data: Dict[str, Any]) -> bool:
+        """Vrai seulement pour une alerte issue du trafic reseau capturse."""
+        source_ip = str(alert_data.get("source_ip") or "").strip()
+        alert_type = str(alert_data.get("alert_type") or "").strip().lower()
+        if not source_ip or not alert_type:
+            return False
+        if alert_type in cls._NON_TRAFFIC_ALERT_TYPES:
+            return False
+        return True
+
     async def process_new_alert(self, alert_data: Dict[str, Any]) -> None:
         """Orchestration asynchrone et parallele des notifications."""
+        if not self._is_network_traffic_alert(alert_data):
+            logger.warning(
+                "Alerte ignoree (pas du trafic reseau): type=%s source_ip=%s",
+                alert_data.get("alert_type"), alert_data.get("source_ip"),
+            )
+            return
         logger.info(f"Prise en charge de l'alerte: {alert_data.get('alert_type')}")
         
         try:

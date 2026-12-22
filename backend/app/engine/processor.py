@@ -515,8 +515,8 @@ class PacketProcessor:
         )
 
     def _infer_flow(self, row, dst_port=None):
-        # C3 : validation stricte avant envoi au modele
-        if not isinstance(row, dict) or len(row) != 78:
+        # C3 : validation stricte avant envoi au modele - 70 features (Decision Tree)
+        if not isinstance(row, dict) or len(row) != 70:
             raise ValueError(f"row invalide: type={type(row).__name__}, len={len(row) if isinstance(row, dict) else 'N/A'}")
         import numpy as np
         vals = list(row.values())
@@ -525,7 +525,7 @@ class PacketProcessor:
             raise ValueError(f"valeurs non-finies dans row: {non_finite}")
 
         t0 = time.perf_counter()
-        # Agent unique : Decision Tree (48 caracteristiques choisies par nom).
+        # Agent unique : Decision Tree (70 caracteristiques choisies par nom).
         result = tree_runtime.predict(row, destination_port=dst_port)
         if result.degraded:
             raise RuntimeError(result.reason or "decision tree indisponible")
@@ -791,7 +791,9 @@ class PacketProcessor:
                                 "dst_port": features["destination_port"],
                                 "flags": features["flags_int"],
                             }
-                            await firewall_manager.apply_advanced_firewall_rules(fw_packet_info)
+                            # Detections heuristiques du pare-feu : signalement interne
+                            # seulement (journal), sans nouvelle alerte. Les alertes
+                            # réseau viennent de la matrice d'attaques ci-dessus.
                         except Exception as e:
                             logger.error(f"Erreur FirewallManager pendant traitement paquet: {str(e)}")
                 self._consecutive_errors = 0
@@ -845,26 +847,6 @@ class PacketProcessor:
             flags=f["flags_int"], payload_bytes=f.get("payload_bytes", 0),
             tcp_window=f.get("tcp_window"), tcp_header_len=f.get("tcp_header_len"),
         )
-
-    def _infer_flow(self, row, dst_port=None):
-        # C3 : validation stricte avant envoi au modele - 70 features (Decision Tree)
-        if not isinstance(row, dict) or len(row) != 70:
-            raise ValueError(f"row invalide: type={type(row).__name__}, len={len(row) if isinstance(row, dict) else 'N/A'}")
-        import numpy as np
-        vals = list(row.values())
-        if not all(np.isfinite(v) for v in vals):
-            non_finite = [k for k, v in row.items() if not np.isfinite(v)]
-            raise ValueError(f"valeurs non-finies dans row: {non_finite}")
-
-        t0 = time.perf_counter()
-        # Agent unique : Decision Tree (70 caracteristiques choisies par nom).
-        result = tree_runtime.predict(row, destination_port=dst_port)
-        if result.degraded:
-            raise RuntimeError(result.reason or "decision tree indisponible")
-        logger.info("flux (Tree): p_attaque=%.3f action=%s (%.2f ms)",
-                    result.p_attack or 0.0, result.action,
-                    (time.perf_counter() - t0) * 1000)
-        return result.action, result.p_attack
 
     async def _evaluate_due_flows(self, now: Optional[float] = None) -> None:
         """Evalue (build_state + DQN) les flux clos (inactivite, FIN, RST).

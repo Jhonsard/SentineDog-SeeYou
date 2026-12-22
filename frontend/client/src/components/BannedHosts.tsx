@@ -24,6 +24,10 @@ interface BannedHost {
   reason: string;
   /** Statut réel renvoyé par le backend (ACTIVE, BLOCKED, CANCELLED, EXPIRED, PENDING). */
   status?: string;
+  /** Origine technique : "alert" (blocage manuel d'alerte) ou "rule" (règle de mitigation). */
+  record_type?: "alert" | "rule";
+  rule_id?: number;
+  review_status?: string | null;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -283,20 +287,46 @@ export default function BannedHosts() {
     if (!unbanTarget || !token) return;
     setUnbanning(true);
     try {
-      const res = await fetch(API_ENDPOINTS.ALERTS.UNBAN(unbanTarget.id), {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ ip: unbanTarget.source_ip }),
-      });
+      const isRule = unbanTarget.record_type === "rule";
+      const res = isRule
+        ? await fetch(
+            API_ENDPOINTS.MITIGATIONS.CANCEL(
+              unbanTarget.rule_id ?? unbanTarget.id,
+            ),
+            {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/json",
+              },
+            },
+          )
+        : await fetch(API_ENDPOINTS.ALERTS.UNBAN(unbanTarget.id), {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ ip: unbanTarget.source_ip }),
+          });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.detail || `HTTP ${res.status}`);
       }
       setHosts((current) =>
-        current.filter((host) => host.source_ip !== unbanTarget.source_ip),
+        current.filter((host) => {
+          if (host.source_ip !== unbanTarget.source_ip) return true;
+          if (isRule) {
+            return !(
+              host.record_type === "rule" &&
+              (host.rule_id ?? host.id) ===
+                (unbanTarget.rule_id ?? unbanTarget.id)
+            );
+          }
+          return !(
+            host.record_type === "alert" && host.id === unbanTarget.id
+          );
+        }),
       );
       setFeedback({
         tone: "success",
@@ -408,7 +438,7 @@ export default function BannedHosts() {
         <SummaryCard
           icon={<Activity className="h-4 w-4" aria-hidden="true" />}
           label="Sources de blocage"
-          value={[...new Set(entries.map(e => e.source).filter(Boolean))].length}
+          value={new Set(entries.map(e => e.source).filter(Boolean)).size}
           note="ALERT, AUTO_SCORE, AI, MANUAL, MCP"
         />
         <SummaryCard
@@ -621,8 +651,9 @@ export default function BannedHosts() {
               </div>
             </dl>
             <p className="mt-4 text-[10px] leading-relaxed text-muted-foreground">
-              L'ajout et la suspension manuels ne sont pas exposés par l'API.
-              Cette page est un registre en lecture avec déblocage.
+              Tous les blocages sont listés : manuels (admin), agent IA, système
+              (AUTO_SCORE) et MCP. Le déblocage est disponible pour les entrées
+              actives.
             </p>
           </Panel>
 
@@ -635,7 +666,7 @@ export default function BannedHosts() {
             </p>
             <div className="mt-4 space-y-2">
               {(() => {
-                const sources = [...new Set(entries.map(e => e.source).filter(Boolean))];
+                const sources = Array.from(new Set(entries.map(e => e.source).filter(Boolean)));
                 if (sources.length === 0) return <p className="text-[11px] italic text-muted-foreground">—</p>;
                 return sources.map((src) => (
                   <div key={src} className="flex items-center justify-between gap-2 text-[11px]">

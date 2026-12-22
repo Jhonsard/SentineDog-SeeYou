@@ -111,7 +111,6 @@ async def app_lifespan(app: FastAPI):
 
     logger.info("Initialisation de l'AlertManager...")
     alert_manager = AlertManager(db_session_factory=SessionLocal)
-    firewall_manager.block_failure_callback = alert_manager.process_new_alert
     logger.info("AlertManager initialisé.")
     
     logger.info("Initialisation du PacketProcessor...")

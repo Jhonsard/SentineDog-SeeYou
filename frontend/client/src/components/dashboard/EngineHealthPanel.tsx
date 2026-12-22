@@ -11,10 +11,14 @@ interface EngineHealthPanelProps {
     checksum_errors: number;
   };
   health?: number;
-  /** Contrôles du moteur, déplacés de la topbar vers ce panneau (D8). */
+  /** Contrôles du moteur. */
   isMonitoring?: boolean;
   /** Commande moteur en cours : désactive temporairement les boutons. */
   busy?: boolean;
+  /** Le démarrage exige une interface détectée et sélectionnée par l'admin. */
+  canStart?: boolean;
+  /** Message affiché quand le démarrage est impossible. */
+  startHint?: string;
   onStart?: () => void;
   onStop?: () => void;
 }
@@ -32,13 +36,15 @@ function StatRow({ label, value }: { label: string; value: string }) {
 
 /**
  * Panneau « Moteur IPS » : état de protection, efficacité et métriques réelles.
- * Les commandes Start/Stop restent fonctionnelles et sont regroupées ici.
+ * Les commandes Start/Stop.
  */
 export function EngineHealthPanel({
   stats,
   health = 0,
   isMonitoring = false,
   busy = false,
+  canStart = true,
+  startHint,
   onStart,
   onStop,
 }: EngineHealthPanelProps) {
@@ -53,7 +59,7 @@ export function EngineHealthPanel({
             </h3>
           </div>
           <p className="mt-0.5 pl-6 text-[11px] text-muted-foreground">
-            État de protection Snort
+            État de protection
           </p>
         </div>
         <span
@@ -100,14 +106,13 @@ export function EngineHealthPanel({
           <Button
             type="button"
             onClick={onStart}
-            disabled={isMonitoring || busy || !onStart}
+            disabled={isMonitoring || busy || !onStart || !canStart}
             className="w-full justify-between"
           >
             <span className="inline-flex items-center gap-2">
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
-              Démarrer le sniffer
+              Démarrer moteur
             </span>
-            <span aria-hidden="true">→</span>
           </Button>
           <Button
             type="button"
@@ -118,9 +123,12 @@ export function EngineHealthPanel({
           >
             <span className="inline-flex items-center gap-2">
               <Square className="h-3.5 w-3.5" aria-hidden="true" />
-              Arrêter le moteur
+              Arrêter moteur
             </span>
           </Button>
+          {!isMonitoring && startHint && (
+            <p className="text-[10px] text-muted-foreground">{startHint}</p>
+          )}
         </div>
       )}
     </Panel>

@@ -105,8 +105,12 @@ export const TrafficAttackChart: React.FC = () => {
       }
     };
     ws.onmessage = (event) => {
+      if (event.data === "pong") return;
       try {
         const rawAlert = JSON.parse(event.data);
+        // Ignorer les messages de contrôle et les informations non-trafic
+        // (mitigation_*, etc.) : seules les alertes réseau comptent.
+        if (rawAlert.type || !rawAlert.source_ip || !rawAlert.alert_type) return;
         const severity = rawAlert.severity
           ? String(rawAlert.severity).toLowerCase()
           : "";

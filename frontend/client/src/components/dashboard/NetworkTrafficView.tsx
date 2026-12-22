@@ -46,16 +46,23 @@ const numberFormat = new Intl.NumberFormat("fr-FR");
 interface NetworkTrafficViewProps {
   stats: SnifferStats;
   alerts: Alert[];
+  /** Aucune capture n'est affichée tant que le moteur n'est pas en cours. */
+  engineRunning?: boolean;
 }
 
-export function NetworkTrafficView({ stats, alerts }: NetworkTrafficViewProps) {
+export function NetworkTrafficView({
+  stats,
+  alerts,
+  engineRunning = true,
+}: NetworkTrafficViewProps) {
   const { token } = useAuth();
   const [bandwidth, setBandwidth] = React.useState<BandwidthData[]>([]);
   const [loading, setLoading] = React.useState<boolean>(true);
 
   React.useEffect(() => {
     const fetchData = async () => {
-      if (!token) {
+      if (!token || !engineRunning) {
+        setBandwidth([]);
         setLoading(false);
         return;
       }
@@ -81,7 +88,7 @@ export function NetworkTrafficView({ stats, alerts }: NetworkTrafficViewProps) {
       }
     };
     fetchData();
-  }, [token]);
+  }, [token, engineRunning]);
 
   const kpis = [
     {
@@ -148,6 +155,24 @@ export function NetworkTrafficView({ stats, alerts }: NetworkTrafficViewProps) {
       .sort((a, b) => b.count - a.count)
       .slice(0, 8);
   }, [alerts]);
+
+  if (!engineRunning) {
+    return (
+      <div className="flex flex-col gap-4">
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+            Observabilité réseau
+          </p>
+          <h2 className="mt-1 text-2xl font-semibold tracking-[-0.02em] text-foreground">
+            Trafic réseau
+          </h2>
+        </div>
+        <div className="rounded-md border border-border bg-card p-6 text-center text-xs text-muted-foreground">
+          Moteur de capture arrêté : aucune capture n'est affichée. Démarrez le moteur pour voir le trafic.
+        </div>
+      </div>
+    );
+  }
 
   const lastPoint = bandwidth[bandwidth.length - 1]?.t;
   const seriesReady = !loading && bandwidth.length > 0;

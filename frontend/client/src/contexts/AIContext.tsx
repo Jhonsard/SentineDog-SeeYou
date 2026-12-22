@@ -6,6 +6,7 @@ import {
   ReactNode,
   useCallback,
 } from "react";
+import { toast } from "sonner";
 import { API_ENDPOINTS } from "@/config";
 
 interface AIStatus {
@@ -20,18 +21,20 @@ interface AIStatus {
   ai_mode_enabled: boolean;
   rl_manual_mode: boolean;
   rl_manual_mode_learning_enabled: boolean;
+  engine_running?: boolean;
 }
 
 interface AIContextType {
   status: AIStatus | null;
   aiModeEnabled: boolean;
   aiTrained: boolean;
+  engineRunning: boolean;
   rlManualMode: boolean;
   rlManualLearningEnabled: boolean;
   isLoading: boolean;
   isBusy: boolean;
   fetchStatus: () => Promise<void>;
-  toggleAiMode: (enabled?: boolean) => Promise<void>;
+  toggleAiMode: (enabled?: boolean) => Promise<boolean>;
   toggleRlManualMode: (enabled?: boolean) => Promise<void>;
   toggleRlLearning: (enabled?: boolean) => Promise<void>;
   reloadModel: () => Promise<void>;
@@ -81,19 +84,19 @@ export function AIProvider({ children }: { children: ReactNode }) {
         },
         body: JSON.stringify(patch),
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        const data = await res.json();
         setStatus(data);
         return true;
-      } else {
-        console.error(
-          "AI mode update failed:",
-          await res.json().catch(() => ({})),
-        );
-        return false;
       }
+      const detail =
+        data?.detail || "Impossible de modifier le mode Agent IA.";
+      toast.error(detail);
+      console.error("AI mode update failed:", data);
+      return false;
     } catch (e) {
       console.error("AI mode update error:", e);
+      toast.error("Backend IA injoignable.");
       return false;
     } finally {
       setIsBusy(false);
@@ -103,7 +106,7 @@ export function AIProvider({ children }: { children: ReactNode }) {
   const toggleAiMode = useCallback(
     async (enabled?: boolean) => {
       const target = enabled ?? !status?.ai_mode_enabled;
-      await applyMode({ ai_mode_enabled: target });
+      return applyMode({ ai_mode_enabled: target });
     },
     [status, applyMode],
   );
@@ -163,9 +166,15 @@ export function AIProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Initial fetch
+  // Initial fetch + synchronisation périodique avec le backend
   useEffect(() => {
     fetchStatus();
+    const interval = setInterval(() => {
+      if (localStorage.getItem("jwt_token")) {
+        void fetchStatus();
+      }
+    }, 5000);
+    return () => clearInterval(interval);
   }, [fetchStatus]);
 
   // Refetch when token changes (login/logout)
@@ -194,6 +203,7 @@ export function AIProvider({ children }: { children: ReactNode }) {
         status,
         aiModeEnabled: status?.ai_mode_enabled ?? false,
         aiTrained: status?.is_trained ?? false,
+        engineRunning: status?.engine_running ?? false,
         rlManualMode: status?.rl_manual_mode ?? false,
         rlManualLearningEnabled:
           status?.rl_manual_mode_learning_enabled ?? false,

@@ -105,20 +105,14 @@ class MitigationService:
         logger.info("AUDIT mitigation actor=%s action=%s ip=%s reason=%s", actor, action, ip, reason)
 
     async def _alert_protected(self, ip: str, reason: str, actor: str) -> None:
-        try:
-            await alert_manager.process_new_alert({
-                "source_ip": ip,
-                "alert_type": "protected_ip_block_refused",
-                "description": f"Blocage refusé sur IP protégée {ip} par {actor}: {reason}",
-                "severity": "warning",
-                "timestamp": time.time(),
-                "is_blocked": False,
-                "is_manual_block": False,
-                "validated_by_admin": False,
-                "event_count": 1,
-            })
-        except Exception as exc:  # ne fait pas échouer la demande
-            logger.error("Impossible d'émettre l'alerte IP protégée: %s", exc)
+        """Trace un refus de blocage sur IP protégée sans créer d'alerte.
+
+        Les alertes sont réservées au trafic réseau capturé ; ce refus est un
+        évènement interne du backend, journalisé seulement.
+        """
+        logger.warning(
+            "Blocage refusé sur IP protégée %s par %s: %s", ip, actor, reason
+        )
 
     async def _load_from_db(self) -> None:
         def _read() -> Dict[str, BlockedRule]:
@@ -382,6 +376,10 @@ class MitigationService:
         async with self._lock:
             rule = self._get_rule_by_id(rule_id)
         if rule is None:
+            await self._load_from_db()
+            async with self._lock:
+                rule = self._get_rule_by_id(rule_id)
+        if rule is None:
             raise MitigationError(f"Règle introuvable: {rule_id}")
         if rule.status != STATUS_PENDING:
             raise MitigationError(f"Règle {rule_id} n'est pas PENDING (status={rule.status})")
@@ -412,6 +410,10 @@ class MitigationService:
         """
         async with self._lock:
             rule = self._get_rule_by_id(rule_id)
+        if rule is None:
+            await self._load_from_db()
+            async with self._lock:
+                rule = self._get_rule_by_id(rule_id)
         if rule is None:
             raise MitigationError(f"Règle introuvable: {rule_id}")
         if rule.status in (STATUS_CANCELLED, STATUS_EXPIRED):
@@ -486,6 +488,10 @@ class MitigationService:
         """
         async with self._lock:
             rule = self._get_rule_by_id(rule_id)
+        if rule is None:
+            await self._load_from_db()
+            async with self._lock:
+                rule = self._get_rule_by_id(rule_id)
         if rule is None:
             raise MitigationError(f"Règle introuvable: {rule_id}")
         if rule.status != STATUS_PENDING:

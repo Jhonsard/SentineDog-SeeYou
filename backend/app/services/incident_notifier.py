@@ -25,6 +25,7 @@ from typing import Any, Callable, Dict, Optional
 
 from sqlalchemy.orm import Session
 
+from app.core.admin_email import current_admin_email
 from app.core.config import settings
 from app.core.dependencies import SessionLocal
 from app.db.models import Alert, BlockedRule, IncidentNotification
@@ -306,7 +307,9 @@ class IncidentNotifier:
             subject = f"{subject_prefix}[SentineDog] Attaque critique depuis {ip} ({action})"
 
         sender = settings.SMTP_SENDER_EMAIL or "noreply@localhost"
-        recipient = settings.ADMIN_EMAIL or ""
+        # L'Admin Email est synchronisé avec la table `users` : on le résout
+        # à l'envoi pour qu'un changement via l'interface soit effectif.
+        recipient = current_admin_email() or ""
         msg = MIMEMultipart("alternative")
         msg["Subject"] = subject
         msg["From"] = sender

@@ -24,6 +24,9 @@ from app.engine.firewall import firewall_manager
 from app.services.mitigation_service import mitigation_service, SOURCE_AUTO_SCORE
 from app.core.engine_state import engine_state, EngineMode
 from app.core.thread_pools import get_firewall_threadpool
+from app.services.flow_aggregator import flow_aggregator
+from app.services.decision_engine import AGENT_BLOCK
+from app.ml.tree_runtime import tree_runtime
 
 logger = logging.getLogger("ids_ips.critical_trigger")
 
@@ -288,6 +291,24 @@ class CriticalTrigger:
             if ip in self._protocol_counts:
                 del self._protocol_counts[ip]
 
+    def _agent_decision_for(self, src_ip: str) -> tuple[str, Optional[str]]:
+        """Demande à l'agent IA (Decision Tree) son action sur les features réelles.
+
+        Aucun blocage automatique sans avis de l'agent : sans flux réel ou si le
+        modèle est dégradé, l'action vaut "unavailable" et le système n'alerte
+        que (pas de règle de blocage).
+        """
+        try:
+            row, dst_port = flow_aggregator.get_features_and_port_for_ip(src_ip)
+            if row is None:
+                return "unavailable", "aucun flux reel pour cette IP"
+            res = tree_runtime.predict(row, destination_port=dst_port)
+            if res.degraded:
+                return "unavailable", res.reason
+            return res.action, None
+        except Exception as exc:
+            return "unavailable", str(exc)
+
     async def process_packet(self, features: Dict[str, Any]) -> Optional[CriticalEvent]:
         """
         Traite un paquet et vérifie les seuils critiques.
@@ -366,6 +387,14 @@ class CriticalTrigger:
         # Total événements dans la fenêtre (approximatif via pps_tracker)
         event_count = self._pps_tracker.get(src_ip, timestamp)
 
+        # L'agent IA doit décider le blocage (seuil dépassé et action "block").
+        # Sinon le système alerte seulement et laisse le trafic passer.
+        agent_action, agent_note = self._agent_decision_for(src_ip)
+        agent_blocks = agent_action == AGENT_BLOCK
+        logger.info(
+            "critical_trigger_agent ip=%s action=%s note=%s", src_ip, agent_action, agent_note
+        )
+
         # Déterminer action de mitigation
         rule_id = None
         rule_status = "NONE"
@@ -380,7 +409,9 @@ class CriticalTrigger:
             if existing_rule and existing_rule.status == "PENDING":
                 rule_id = existing_rule.id
                 rule_status = existing_rule.status
-                if engine_state.is_manual:
+                if not agent_blocks:
+                    outcome = "pending_agent_refused"
+                elif engine_state.is_manual:
                     outcome = "pending_manual_mode"
                 else:
                     # Promouvoir en ACTIVE
@@ -403,13 +434,19 @@ class CriticalTrigger:
                 else:
                     applied = await mitigation_service._apply_firewall(existing_rule, active=True)
                     outcome = "reapplied_missing" if applied else "failed"
+            elif not agent_blocks:
+                # Seuil franchi mais l'agent ne demande pas le blocage : alerte seule.
+                outcome = f"no_block_agent_{agent_action}"
             else:
                 # Créer nouvelle règle (en mode manuel, force_pending=True)
                 force_pending = engine_state.is_manual
                 rule = await mitigation_service.request_block(
                     ip=src_ip,
                     source=SOURCE_AUTO_SCORE,
-                    reason=f"seuil critique: {triggered_signal}={triggered_value}/{self.window_seconds}s",
+                    reason=(
+                        f"seuil critique: {triggered_signal}={triggered_value}/{self.window_seconds}s"
+                        f" (agent={agent_action})"
+                    ),
                     score=score,
                     actor="critical_trigger",
                     force_pending=force_pending,
@@ -448,7 +485,7 @@ class CriticalTrigger:
                 "alert_type": "seuil_critique",
                 "description": (
                     f"Seuil critique franchi: {triggered_signal}={triggered_value}/"
-                    f"{self.window_seconds}s (outcome={outcome})"
+                    f"{self.window_seconds}s (agent={agent_action}, outcome={outcome})"
                 ),
                 "severity": "tres_critique",
                 "is_blocked": rule_status == "ACTIVE",
@@ -456,7 +493,11 @@ class CriticalTrigger:
                 "validated_by_admin": False,
                 "event_count": max(1, int(event_count or 1)),
                 "risk_score": score,
-                "decision": "auto" if rule_status == "ACTIVE" else "pending",
+                "decision": (
+                    "auto" if rule_status == "ACTIVE"
+                    else "pending" if rule_status == "PENDING"
+                    else "none"
+                ),
             }
             await alert_manager.process_new_alert(alert_data)
             alert_id = alert_data.get("id")

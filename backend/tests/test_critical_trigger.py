@@ -431,6 +431,8 @@ class TestCriticalTriggerIntegration:
                         })
 
                         trigger = CriticalTrigger()
+                        # L'agent IA doit demander le blocage (nouvelle règle).
+                        trigger._agent_decision_for = MagicMock(return_value=("block", None))
 
                         features = {
                             "source_ip": "192.168.1.200",
@@ -477,6 +479,8 @@ class TestCriticalTriggerIntegration:
                         })
 
                         trigger = CriticalTrigger()
+                        # L'agent IA doit demander le blocage (nouvelle règle).
+                        trigger._agent_decision_for = MagicMock(return_value=("block", None))
 
                         features = {
                             "source_ip": "192.168.1.201",
@@ -498,6 +502,48 @@ class TestCriticalTriggerIntegration:
                         mock_mitigation.request_block.assert_called_once()
                         call_kwargs = mock_mitigation.request_block.call_args.kwargs
                         assert call_kwargs["force_pending"] is True
+
+                        await trigger.stop()
+
+    @pytest.mark.asyncio
+    async def test_no_block_when_agent_does_not_block(self):
+        """Seuil franchi mais l'agent ne demande pas le blocage : alerte seule."""
+        with patch("app.services.critical_trigger.settings") as mock_settings:
+            mock_settings.CRITICAL_TRIGGER_ENABLED = True
+            mock_settings.CRITICAL_WINDOW_SECONDS = 5
+            mock_settings.CRITICAL_SYN_COUNT = 10
+            mock_settings.CRITICAL_DISTINCT_PORTS = 5
+            mock_settings.CRITICAL_PACKETS_PER_SECOND = 50
+            mock_settings.CRITICAL_ICMP_COUNT = 10
+            mock_settings.CRITICAL_COOLDOWN_SECONDS = 10
+
+            with patch("app.services.critical_trigger.mitigation_service") as mock_mitigation:
+                with patch("app.services.critical_trigger.firewall_manager") as mock_fw:
+                    with patch("app.services.critical_trigger.engine_state") as mock_engine:
+                        mock_fw.is_protected.return_value = False
+                        mock_engine.is_manual = False
+                        mock_mitigation.find_rule = AsyncMock(return_value=None)
+                        mock_mitigation.request_block = AsyncMock()
+
+                        trigger = CriticalTrigger()
+                        trigger._agent_decision_for = MagicMock(return_value=("alert", None))
+
+                        features = {
+                            "source_ip": "192.168.1.202",
+                            "destination_ip": "10.0.0.1",
+                            "destination_port": 80,
+                            "protocol": "TCP",
+                            "flags_int": 0x02,
+                            "timestamp": time.time(),
+                        }
+
+                        for i in range(10):
+                            event = await trigger.process_packet(features)
+
+                        assert event is not None
+                        assert event.rule_status == "NONE"
+                        assert event.rule_id is None
+                        mock_mitigation.request_block.assert_not_called()
 
                         await trigger.stop()
 

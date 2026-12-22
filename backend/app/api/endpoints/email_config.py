@@ -1,12 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr
 from typing import Optional
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.admin_email import get_admin_user, resolve_admin_email, sync_admin_email
 from app.core.dependencies import get_db, get_current_admin_user
 from app.db.models import User
 from app.services.email_service import email_service
 from app.services.smtp_client import get_smtp_status
+from app.services.audit_service import record_audit
 from app.core.config import settings
 
 router = APIRouter(prefix="/email", tags=["Configuration Email"])
@@ -26,29 +29,34 @@ class EmailTestRequest(BaseModel):
 
 @router.get("/config", summary="Récupérer la configuration email actuelle")
 async def get_email_config(
-    current_user: User = Depends(get_current_admin_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict:
     """
     Récupère la configuration email actuelle (masque les mots de passe).
+    L'Admin Email est synchronisé avec le compte administrateur principal (table `users`).
     """
+    admin_email = resolve_admin_email(db) or settings.ADMIN_EMAIL
     return {
         "smtp_server": settings.SMTP_SERVER,
         "smtp_port": settings.SMTP_PORT,
         "smtp_username": settings.SMTP_USERNAME,
         "smtp_sender_email": settings.SMTP_SENDER_EMAIL,
-        "admin_email": settings.ADMIN_EMAIL,
+        "admin_email": admin_email,
         "is_configured": email_service.is_configured()
     }
 
 @router.post("/config", summary="Mettre à jour la configuration email")
 async def update_email_config(
     config: EmailConfig,
-    current_user: User = Depends(get_current_admin_user)
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin_user),
 ) -> dict:
     """
     Met à jour la configuration email.
-    Note: Cette configuration est stockée dans les variables d'environnement.
-    Pour un changement permanent, modifiez le fichier .env.
+    L'Admin Email est synchronisé avec la colonne `email` du compte administrateur
+    principal dans la table `users` (persiste donc sans toucher au .env).
     """
     try:
         # Mettre à jour les settings (en mémoire uniquement)
@@ -57,21 +65,48 @@ async def update_email_config(
         settings.SMTP_USERNAME = config.smtp_username
         settings.SMTP_PASSWORD = config.smtp_password
         settings.SMTP_SENDER_EMAIL = config.smtp_sender_email
-        settings.ADMIN_EMAIL = config.admin_email
-        
+
+        # Synchronisation de l'Admin Email avec la table des utilisateurs.
+        email_value = str(config.admin_email).strip().lower()
+        target_admin = get_admin_user(db)
+        # Un e-mail déjà porté par un autre compte est refusé (contrainte unique).
+        if target_admin is not None:
+            duplicate = db.query(User).filter(
+                func.lower(User.email) == email_value,
+                User.id != target_admin.id,
+            ).first()
+            if duplicate is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cette adresse e-mail est déjà utilisée par un autre compte.",
+                )
+        sync_admin_email(db, email_value)
+        settings.ADMIN_EMAIL = email_value
+
         # Recréer l'instance du service email avec la nouvelle configuration
         email_service.smtp_server = config.smtp_server
         email_service.smtp_port = config.smtp_port
         email_service.smtp_username = config.smtp_username
         email_service.smtp_password = config.smtp_password
         email_service.sender_email = config.smtp_sender_email
-        email_service.admin_email = config.admin_email
-        
+        email_service.admin_email = email_value
+
+        db.commit()
+        record_audit(
+            db,
+            current_user.username,
+            "email_config_updated",
+            target="admin_email",
+            detail=f"Admin Email synchronisé : {email_value}",
+            ip_address=request.client.host if request.client else None,
+        )
         return {
             "status": "success",
             "message": "Configuration email mise à jour avec succès",
             "is_configured": email_service.is_configured()
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -133,6 +168,7 @@ IDS-IPS ULPGL - Système de Détection et Prévention d'Intrusion
 
 @router.get("/status", summary="Vérifier le statut du service email")
 async def get_email_status(
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user)
 ) -> dict:
     """
@@ -145,7 +181,7 @@ async def get_email_status(
         "smtp_port": settings.SMTP_PORT,
         "smtp_username": settings.SMTP_USERNAME,
         "sender_email": settings.SMTP_SENDER_EMAIL,
-        "admin_email": settings.ADMIN_EMAIL,
+        "admin_email": resolve_admin_email(db) or settings.ADMIN_EMAIL,
         "last_error_stage": smtp_status.get("last_error_stage"),
         "last_error_at": smtp_status.get("last_error_at"),
         "last_success_at": smtp_status.get("last_success_at"),

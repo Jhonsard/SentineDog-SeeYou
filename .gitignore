@@ -61,3 +61,24 @@ yarn-error.log*
 # fichiers de claude
 CLAUDE.local.md
 .claude/settings.local.json
+
+# Sauvegardes, logs et artefacts locaux
+*.bak*
+*.log.*
+*.keras
+*.zip
+*.bundle
+.~lock.*
+/.freebuff/
+backend/logs/
+memory/
+
+# Fichiers et documents locaux hors dépôt
+PROJECT_PROGRESS.md
+collecte_besoins.sh
+backend/app/core/admin_email.py
+backend/app/core/audit_network_interface.md
+backend/scripts/admin_database_tools.py
+backend/scripts/eval_latency/
+backend/tests/test_email_admin_sync.py
+backend/tests/test_interface_management.py

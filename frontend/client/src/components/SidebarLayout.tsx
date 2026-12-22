@@ -139,6 +139,8 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [isMonitoring, setIsMonitoring] = useState<boolean>(false);
   const [engineBusy, setEngineBusy] = useState<boolean>(false);
+  const [interfaceReady, setInterfaceReady] = useState<boolean>(false);
+  const [selectedInterface, setSelectedInterface] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [summaryTick, setSummaryTick] = useState(0);
   const [stats, setStats] = useState<SnifferStats>({
@@ -288,14 +290,14 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
           const message = JSON.parse(event.data);
 
           // CHANTIER A : filtrer les messages non-alertes (mitigation_pending, mitigation_updated, etc.)
-          if (message.type) {
-            // Message de contrôle (mitigation_pending, mitigation_updated, etc.)
-            // On ne fait pas +1 local, on déclenche juste un refresh groupé
+          // et tout message sans adresse IP / type d'alerte (information backend).
+          if (message.type || !message.source_ip || !message.alert_type) {
+            // Message de contrôle ou information non-trafic : pas d'ajout au flux
             scheduleSummaryRefresh();
             return;
           }
 
-          // C'est une alerte
+          // C'est une alerte de trafic réseau
           const newAlert: Alert = message;
 
           // Utilisation d'une mise à jour fonctionnelle pure
@@ -367,14 +369,11 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
       if (res.ok) {
         const data = await res.json();
         setIsMonitoring(Boolean(data.sniffer_running));
+        setInterfaceReady(Boolean(data.interface_ready));
+        setSelectedInterface(data.selected_interface ?? null);
         setStats((prev) => ({
           ...prev,
-          pps: data?.queue?.packets_per_sec ?? prev.pps,
-          network_load: `${data?.queue?.utilization_pct ?? 0}% file`,
-          checksum_errors: data?.queue?.dropped_packets ?? 0,
-        }));
-        setStats((prev) => ({
-          ...prev,
+          sniffer_running: Boolean(data.sniffer_running),
           pps: data?.queue?.packets_per_sec ?? prev.pps,
           network_load: `${data?.queue?.utilization_pct ?? 0}% file`,
           checksum_errors: data?.queue?.dropped_packets ?? 0,
@@ -386,7 +385,12 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
   }, [token]);
 
   useEffect(() => {
-    if (token) void fetchEngineStatus();
+    if (!token) return;
+    void fetchEngineStatus();
+    const interval = setInterval(() => {
+      void fetchEngineStatus();
+    }, 5000);
+    return () => clearInterval(interval);
   }, [token, fetchEngineStatus]);
 
   // --- CHANTIER A : fetchSummary pour le dashboard exact ---
@@ -460,6 +464,7 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         await fetchEngineStatus();
+        await loadAiStatus();
         toast.success("Moteur de capture armé : le sniffer analyse le trafic.");
       } else {
         toast.error(data.detail || "Impossible d'armer le moteur de capture.");
@@ -469,7 +474,7 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
     } finally {
       setEngineBusy(false);
     }
-  }, [token, fetchEngineStatus]);
+  }, [token, fetchEngineStatus, loadAiStatus]);
 
   const handleStopEngine = useCallback(async () => {
     if (!token) return;
@@ -482,6 +487,7 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         await fetchEngineStatus();
+        await loadAiStatus();
         toast.info("Moteur de capture désarmé.");
       } else {
         toast.error(
@@ -493,7 +499,7 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
     } finally {
       setEngineBusy(false);
     }
-  }, [token, fetchEngineStatus]);
+  }, [token, fetchEngineStatus, loadAiStatus]);
 
   // --- ACTIONNEUR AUTOMATISÉ IPS MÉMOÏSÉ ---
   const handleValidateBlock = useCallback(
@@ -773,7 +779,11 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
               <Settings />
             ) : currentTab === "network" ? (
               <div className="p-4 sm:p-6 lg:px-[30px] lg:py-[28px]">
-                <NetworkTrafficView stats={stats} alerts={alerts} />
+                <NetworkTrafficView
+                  stats={stats}
+                  alerts={isMonitoring ? alerts : []}
+                  engineRunning={isMonitoring}
+                />
               </div>
             ) : currentTab === "endpoint" ? (
               <div className="p-4 sm:p-6 lg:px-[30px] lg:py-[28px]">
@@ -832,6 +842,14 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
                       stats={stats}
                       isMonitoring={isMonitoring}
                       busy={engineBusy}
+                      canStart={interfaceReady}
+                      startHint={
+                        !selectedInterface
+                          ? "Sélectionnez une interface réseau dans Paramètres ou Interface réseau avant de démarrer le moteur."
+                          : !interfaceReady
+                            ? `L'interface sélectionnée (${selectedInterface}) n'est pas détectée ou indisponible.`
+                            : undefined
+                      }
                       onStart={isAdmin ? handleStartEngine : undefined}
                       onStop={isAdmin ? handleStopEngine : undefined}
                     />
@@ -853,8 +871,8 @@ export function SidebarLayout({ initialTab }: SidebarLayoutProps) {
 
                 {/* FLUX DE CONSOLE D'INTERCEPTION DU BAS */}
                 <AlertFeed
-                  alerts={alerts}
-                  wsConnected={wsConnected}
+                  alerts={isMonitoring ? alerts : []}
+                  wsConnected={isMonitoring && wsConnected}
                   onValidateBlock={handleOpenBanModal}
                 />
               </div>
